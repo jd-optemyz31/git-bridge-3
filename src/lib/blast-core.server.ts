@@ -24,6 +24,7 @@ import {
   blastContactAnalysisState,
 } from "./blast-rules.server";
 import { classifyBlastReplyWithAi, type BlastAiConfig } from "./blast-ai.server";
+import { detectScheduledService } from "./blast-schedule.server";
 import { blastProgress, mapWithConcurrency, type BlastProgress } from "./blast-progress.server";
 
 export type BlastReply = {
@@ -46,6 +47,7 @@ export type BlastReply = {
   relevanceReason: string;
   doNotDisturb: boolean;
   dndChannel: string;
+  scheduledService: boolean;
 };
 
 export type BlastAnalysis = {
@@ -59,6 +61,8 @@ export type BlastAnalysis = {
   messagePhrase: string;
   messageType: string;
   taggedContactCount: number;
+  broadcastSize: number;
+  scheduledCount: number;
   totalRepliedContacts: number;
   analyzedContactCount: number;
   matchedBlastCount: number;
@@ -176,6 +180,7 @@ export async function generateLiveBlastAnalysis({
         relevanceReason: analysisState.reason,
         doNotDisturb: dndStatus.isDnd,
         dndChannel: dndStatus.isDnd ? dndStatus.channel : "",
+        scheduledService: false,
       } satisfies BlastReply;
     }
 
@@ -210,6 +215,7 @@ export async function generateLiveBlastAnalysis({
       relevanceReason: analysis.relevanceReason,
       doNotDisturb: dndStatus.isDnd,
       dndChannel: dndStatus.isDnd ? dndStatus.channel : "",
+      scheduledService: detectScheduledService(ctx.thread, analysis.classification),
     } satisfies BlastReply;
   });
 
@@ -280,6 +286,8 @@ export async function generateLiveBlastAnalysis({
     messagePhrase,
     messageType: "SMS",
     taggedContactCount: contacts.length,
+    broadcastSize: contacts.length + phraseMatches.length,
+    scheduledCount: analyzedReplies.filter((r) => r.scheduledService).length,
     totalRepliedContacts: analyzedReplies.length,
     analyzedContactCount: analyzedReplies.length,
     matchedBlastCount: contactsWithMatchedBlast.length,
@@ -290,7 +298,16 @@ export async function generateLiveBlastAnalysis({
     negativeCount: counts["Negative"] || 0,
     optOutCount: counts["Opt-out"] || 0,
     needsReviewCount: counts["Needs review"] || 0,
-    summary: `${contacts.length} tagged contact(s) were found and all ${contacts.length} are listed below. ${contactsWithMatchedBlast.length} had a matching outbound blast. ${contactsWithInboundReplies.length} had an inbound reply after that blast and were classified. ${matchedBlastWithoutReplyCount} matched the blast but had no later inbound reply. ${noBlastMatchCount} had no matching outbound blast and were not force-classified. ${phraseMatches.length} extra message(s) matched the required phrase without the reply tag. ${threadSummary} ${methodSummary}${fallbackReasonSummary}`,
+    summary: [
+      `${contacts.length} tagged contact(s) were found and all ${contacts.length} are listed below.`,
+      `${contactsWithMatchedBlast.length} had a matching outbound blast.`,
+      `${contactsWithInboundReplies.length} had an inbound reply after that blast and were classified.`,
+      `${matchedBlastWithoutReplyCount} matched the blast but had no later inbound reply.`,
+      `${noBlastMatchCount} had no matching outbound blast and were not force-classified.`,
+      `${phraseMatches.length} extra message(s) matched the required phrase without the reply tag.`,
+      threadSummary,
+      `${methodSummary}${fallbackReasonSummary}`.trim(),
+    ].join("\n"),
     source: "live",
     analysisMethod,
     replies,
@@ -328,6 +345,8 @@ export async function persistBlastAnalysis(
       message_phrase: analysis.messagePhrase,
       total_replied_contacts: analysis.totalRepliedContacts,
       tagged_contact_count: analysis.taggedContactCount,
+      broadcast_size: analysis.broadcastSize,
+      scheduled_count: analysis.scheduledCount,
       positive_count: analysis.positiveCount,
       negative_count: analysis.negativeCount,
       neutral_count: analysis.neutralCount,
@@ -353,6 +372,8 @@ export async function persistBlastAnalysis(
     confidence: r.confidence ?? null,
     analysis_method: r.analysisMethod || null,
     review_status: r.reviewStatus || "pending",
+    scheduled_service: r.scheduledService,
+    last_reply_date: r.lastReplyDate || null,
   }));
   if (rows.length) {
     const { error: clsErr } = await supabase.from("blast_reply_classifications").insert(rows);

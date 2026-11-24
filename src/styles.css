@@ -146,3 +146,21 @@
     font-family: Inter, ui-sans-serif, system-ui, sans-serif;
   }
 }
+
+@media print {
+  aside,
+  nav,
+  header[role="banner"] {
+    display: none !important;
+  }
+  body {
+    background: white !important;
+  }
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  @page {
+    margin: 12mm;
+  }
+}

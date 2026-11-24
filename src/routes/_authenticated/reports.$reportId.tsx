@@ -79,6 +79,8 @@ function ReportDetailPage() {
           analysisMethod: data.analysisMethod,
           summary: data.summary,
           taggedContactCount: data.taggedContactCount,
+          broadcastSize: data.broadcastSize,
+          scheduledCount: data.scheduledCount,
           totalRepliedContacts: data.totalRepliedContacts,
           positiveCount: data.positiveCount,
           neutralCount: data.neutralCount,

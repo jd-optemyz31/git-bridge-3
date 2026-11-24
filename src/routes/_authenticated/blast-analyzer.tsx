@@ -243,6 +243,8 @@ function BlastAnalyzerPage() {
               analysisMethod: analysis.analysisMethod,
               summary: analysis.summary,
               taggedContactCount: analysis.taggedContactCount,
+              broadcastSize: analysis.broadcastSize,
+              scheduledCount: analysis.scheduledCount,
               totalRepliedContacts: analysis.totalRepliedContacts,
               positiveCount: analysis.positiveCount,
               neutralCount: analysis.neutralCount,

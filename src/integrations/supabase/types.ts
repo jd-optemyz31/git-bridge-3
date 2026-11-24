@@ -85,6 +85,7 @@ export type Database = {
       blast_analyses: {
         Row: {
           analysis_method: string | null
+          broadcast_size: number
           client_id: string
           created_at: string
           created_by_user_id: string | null
@@ -98,6 +99,7 @@ export type Database = {
           opt_out_count: number
           positive_count: number
           reply_tag: string
+          scheduled_count: number
           summary: string | null
           tagged_contact_count: number
           total_replied_contacts: number
@@ -106,6 +108,7 @@ export type Database = {
         }
         Insert: {
           analysis_method?: string | null
+          broadcast_size?: number
           client_id: string
           created_at?: string
           created_by_user_id?: string | null
@@ -119,6 +122,7 @@ export type Database = {
           opt_out_count?: number
           positive_count?: number
           reply_tag: string
+          scheduled_count?: number
           summary?: string | null
           tagged_contact_count?: number
           total_replied_contacts?: number
@@ -127,6 +131,7 @@ export type Database = {
         }
         Update: {
           analysis_method?: string | null
+          broadcast_size?: number
           client_id?: string
           created_at?: string
           created_by_user_id?: string | null
@@ -140,6 +145,7 @@ export type Database = {
           opt_out_count?: number
           positive_count?: number
           reply_tag?: string
+          scheduled_count?: number
           summary?: string | null
           tagged_contact_count?: number
           total_replied_contacts?: number
@@ -246,7 +252,9 @@ export type Database = {
           created_at: string
           evidence_message_ids: string | null
           id: string
+          last_reply_date: string | null
           review_status: string
+          scheduled_service: boolean
           summary: string | null
         }
         Insert: {
@@ -260,7 +268,9 @@ export type Database = {
           created_at?: string
           evidence_message_ids?: string | null
           id?: string
+          last_reply_date?: string | null
           review_status?: string
+          scheduled_service?: boolean
           summary?: string | null
         }
         Update: {
@@ -274,7 +284,9 @@ export type Database = {
           created_at?: string
           evidence_message_ids?: string | null
           id?: string
+          last_reply_date?: string | null
           review_status?: string
+          scheduled_service?: boolean
           summary?: string | null
         }
         Relationships: [

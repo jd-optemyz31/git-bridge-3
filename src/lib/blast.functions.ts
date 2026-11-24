@@ -138,6 +138,8 @@ const getSchema = z.object({ id: z.string().uuid() });
 
 export type BlastAnalysisDetail = BlastAnalysisSummary & {
   clientName: string | null;
+  broadcastSize: number;
+  scheduledCount: number;
   replies: BlastReply[];
 };
 
@@ -162,7 +164,7 @@ export const getBlastAnalysis = createServerFn({ method: "GET" })
       id: c.id,
       contactId: c.contact_id ?? "",
       contactName: c.contact_name ?? "Unknown contact",
-      lastReplyDate: "",
+      lastReplyDate: c.last_reply_date ?? "",
       classification: c.classification,
       summary: c.summary ?? "",
       evidence: "",
@@ -178,6 +180,7 @@ export const getBlastAnalysis = createServerFn({ method: "GET" })
       relevanceReason: "",
       doNotDisturb: false,
       dndChannel: "",
+      scheduledService: !!c.scheduled_service,
     }));
 
     const clientJoin = (row as any)["clients"];
@@ -187,6 +190,8 @@ export const getBlastAnalysis = createServerFn({ method: "GET" })
       id: row.id,
       clientId: row.client_id,
       clientName,
+      broadcastSize: (row as any).broadcast_size ?? 0,
+      scheduledCount: (row as any).scheduled_count ?? 0,
       dateStart: row.date_start,
       dateEnd: row.date_end,
       replyTag: row.reply_tag,
