@@ -38,7 +38,7 @@ export function readAiConfig(): BlastAiConfig {
   ).trim();
   const configuredModel =
     process.env["OPENAI_MODEL"] ||
-    (provider === "openrouter" ? "openai/gpt-4o-mini" : "gpt-4o-mini");
+    (provider === "openrouter" ? "anthropic/claude-haiku-5.5" : "gpt-4o-mini");
   const model = normalizeOpenAiModel(configuredModel, provider);
   return { provider, baseUrl, apiKey, model };
 }
