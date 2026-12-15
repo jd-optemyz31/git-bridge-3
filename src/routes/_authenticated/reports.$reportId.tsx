@@ -26,7 +26,7 @@ export const Route = createFileRoute("/_authenticated/reports/$reportId")({
   component: ReportDetailPage,
   errorComponent: ({ error }) => (
     <div role="alert" className="text-sm text-destructive">
-      {error.message}
+      {error instanceof Error ? error.message : "Something went wrong."}
     </div>
   ),
   notFoundComponent: () => <p className="text-sm text-muted-foreground">Report not found.</p>,
