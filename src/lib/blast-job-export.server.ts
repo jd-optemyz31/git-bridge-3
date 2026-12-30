@@ -1,7 +1,8 @@
 // Blast Analyzer — bulk conversation export stage. Server-only.
 // Loads messages for the whole date range 100 at a time (one day per window)
 // and keeps only the ones belonging to the contacts being analyzed, so the
-// conversation stage needs no per-contact CRM calls.
+// conversation stage needs no per-contact CRM calls. Kept messages go to a
+// side table (not the progress record) so each save stays small.
 
 import {
   extractMessages,
@@ -22,6 +23,7 @@ import {
   type JobLog,
   type SlimMessage,
 } from "./blast-job-shared.server";
+import type { BlastJobStore } from "./blast-job-store.server";
 
 const EXPORT_PAGES_PER_STEP = 40;
 const MAX_EXPORT_PAGES_PER_DAY = 500;
@@ -61,6 +63,7 @@ export async function exportConversationMessages(
   input: BlastJobInput,
   state: BlastJobState,
   log: JobLog,
+  store: BlastJobStore,
 ) {
   const startedAt = Date.now();
   const targets = targetContactIds(state);
@@ -70,6 +73,11 @@ export async function exportConversationMessages(
     state.stage = "conversations";
     return;
   }
+
+  // Older runs kept messages inside the progress record — move them out.
+  const legacy = Object.values(state.messagesByContact || {}).flat();
+  if (legacy.length) await store.saveMessages(legacy);
+  state.messagesByContact = {};
 
   if (!state.exportWindows) {
     const followUpEnd = Math.min(
@@ -87,16 +95,16 @@ export async function exportConversationMessages(
     state.exportSeen = 0;
     state.exportSeenWithContact = 0;
     state.exportKept = 0;
-    state.messagesByContact = {};
     log(
       "info",
-      `Loading conversation messages in bulk (100 per call) for ${state.exportWindows.length} day(s), including ${FOLLOW_UP_DAYS} days of follow-up after the end date…`,
+      `Loading conversation messages in bulk (100 per call) for ${state.exportWindows.length} day(s), including ${FOLLOW_UP_DAYS} days of follow-up after the end date, for ${targets.size} contact(s)…`,
     );
   }
 
-  const byContact = state.messagesByContact || (state.messagesByContact = {});
-  const seenIds = new Set<string>();
-  for (const list of Object.values(byContact)) for (const m of list) if (m.id) seenIds.add(m.id);
+  const pending: SlimMessage[] = [];
+  const flush = async () => {
+    if (pending.length) await store.saveMessages(pending.splice(0));
+  };
 
   let pages = 0;
   while (pages < EXPORT_PAGES_PER_STEP) {
@@ -104,6 +112,7 @@ export async function exportConversationMessages(
     const windows = state.exportWindows!;
     const w = windows[state.exportWindowIndex || 0];
     if (!w) {
+      await flush();
       if ((state.exportSeen || 0) === 0) {
         fallbackToPerContact(state, log, "The bulk message export returned no messages.");
         return;
@@ -114,7 +123,7 @@ export async function exportConversationMessages(
       }
       log(
         "info",
-        `Bulk export done: ${state.exportSeen} message(s) scanned, ${state.exportKept} belong to ${Object.keys(byContact).length} of the ${targets.size} contact(s) being analyzed.`,
+        `Bulk export done: ${state.exportSeen} message(s) scanned, ${state.exportKept} belong to the ${targets.size} contact(s) being analyzed.`,
       );
       state.exportMode = "export";
       state.stage = "conversations";
@@ -164,10 +173,7 @@ export async function exportConversationMessages(
       const cid = messageContactId(m);
       if (cid) state.exportSeenWithContact = (state.exportSeenWithContact || 0) + 1;
       if (!cid || !targets.has(cid)) continue;
-      const id = messageId(m);
-      if (id && seenIds.has(id)) continue;
-      if (id) seenIds.add(id);
-      (byContact[cid] ||= []).push(slim(m, cid));
+      pending.push(slim(m, cid));
       state.exportKept = (state.exportKept || 0) + 1;
     }
 
@@ -188,6 +194,7 @@ export async function exportConversationMessages(
       state.exportCursor = cursor;
     }
   }
+  await flush();
   log(
     "info",
     `Bulk export: day ${Math.min((state.exportWindowIndex || 0) + 1, state.exportWindows!.length)}/${state.exportWindows!.length}, ${state.exportSeen} message(s) scanned, ${state.exportKept} kept.`,

@@ -7,6 +7,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { decryptToken } from "./blast-helpers.server";
 import { readAiConfig } from "./blast-ai.server";
 import {
+  JOB_VIEW_COLUMNS,
   advanceBlastJob,
   appendLogs,
   buildAnalysis,
@@ -17,6 +18,7 @@ import {
   type BlastJobState,
   type BlastLogEntry,
 } from "./blast-job.server";
+import { createJobStore } from "./blast-job-store.server";
 import {
   persistBlastAnalysis,
   writeAuditLog,
@@ -327,7 +329,7 @@ export const stepBlastJob = createServerFn({ method: "POST" })
         .from("blast_jobs")
         .update({ status: "failed", error: message, logs: logs as any, phase_label: "Failed" })
         .eq("id", data.jobId)
-        .select("*, clients(name)")
+        .select(JOB_VIEW_COLUMNS)
         .single();
       return jobRowToView(updated ?? { ...row, status: "failed", error: message, logs });
     };
@@ -345,10 +347,15 @@ export const stepBlastJob = createServerFn({ method: "POST" })
       tokenCiphertext: clientRow.ghl_private_integration_token_encrypted,
     };
     const aiConfig = readAiConfig();
+    const store = createJobStore(context.supabase, data.jobId);
 
     try {
       if (state.stage === "finalize") {
-        const analysis = buildAnalysis(client, input, state, aiConfig);
+        const stored = await store.loadReplies();
+        const analysis = buildAnalysis(client, input, state, aiConfig, [
+          ...(state.replies || []),
+          ...stored,
+        ]);
         await persistBlastAnalysis(context.supabase, analysis, context.userId);
         await writeAuditLog(context.supabase, {
           userId: context.userId,
@@ -358,6 +365,7 @@ export const stepBlastJob = createServerFn({ method: "POST" })
           targetId: analysis.id,
           message: "Live blast analysis completed.",
         });
+        await store.clearMessages().catch(() => undefined);
         state.stage = "done";
         const logs = appendLogs(existingLogs, [
           {
@@ -375,11 +383,11 @@ export const stepBlastJob = createServerFn({ method: "POST" })
             percent: 100,
             blast_analysis_id: analysis.id,
             workflow_id: state.workflowId,
-            state: { ...state, replies: [], messagesByContact: {} } as any,
+            state: { ...state, replies: [], messagesByContact: {}, contacts: [] } as any,
             logs: logs as any,
           })
           .eq("id", data.jobId)
-          .select("*, clients(name)")
+          .select(JOB_VIEW_COLUMNS)
           .single();
         return jobRowToView(updated ?? row);
       }
@@ -390,6 +398,7 @@ export const stepBlastJob = createServerFn({ method: "POST" })
         input,
         aiConfig,
         state,
+        store,
       });
       const { percent, label } = jobPercent(next);
       const logs = appendLogs(existingLogs, added);
@@ -404,7 +413,7 @@ export const stepBlastJob = createServerFn({ method: "POST" })
           logs: logs as any,
         })
         .eq("id", data.jobId)
-        .select("*, clients(name)")
+        .select(JOB_VIEW_COLUMNS)
         .single();
       if (upErr) throw new Error(`Could not save progress: ${upErr.message}`);
       return jobRowToView(updated);
@@ -424,7 +433,7 @@ export const stepBlastJob = createServerFn({ method: "POST" })
           .from("blast_jobs")
           .update({ logs: logs as any, phase_label: "Paused for rate limit — resuming shortly" })
           .eq("id", data.jobId)
-          .select("*, clients(name)")
+          .select(JOB_VIEW_COLUMNS)
           .single();
         return { ...jobRowToView(updated ?? { ...row, logs }), waitMs };
       }

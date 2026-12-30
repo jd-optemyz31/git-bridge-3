@@ -165,6 +165,81 @@ export type Database = {
           },
         ]
       }
+      blast_job_messages: {
+        Row: {
+          contact_id: string
+          created_at: string
+          id: number
+          job_id: string
+          message: NonNullable<Json>
+          message_id: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          contact_id: string
+          created_at?: string
+          id?: number
+          job_id: string
+          message: NonNullable<Json>
+          message_id: string
+          user_id?: string
+        }
+        Update: {
+          contact_id?: string
+          created_at?: string
+          id?: number
+          job_id?: string
+          message?: NonNullable<Json>
+          message_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "blast_job_messages_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "blast_jobs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      blast_job_replies: {
+        Row: {
+          contact_id: string
+          created_at: string
+          id: number
+          job_id: string
+          reply: NonNullable<Json>
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          contact_id: string
+          created_at?: string
+          id?: number
+          job_id: string
+          reply: NonNullable<Json>
+          user_id?: string
+        }
+        Update: {
+          contact_id?: string
+          created_at?: string
+          id?: number
+          job_id?: string
+          reply?: NonNullable<Json>
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "blast_job_replies_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "blast_jobs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       blast_jobs: {
         Row: {
           blast_analysis_id: string | null

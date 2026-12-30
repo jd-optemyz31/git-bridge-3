@@ -33,10 +33,12 @@ import {
   type BlastJobState,
   type BlastLogEntry,
   type JobLog,
+  type SlimMessage,
 } from "./blast-job-shared.server";
 import { resolveWorkflow, collectEnrollments } from "./blast-job-enroll.server";
 import { collectTaggedContacts } from "./blast-job-tags.server";
 import { exportConversationMessages } from "./blast-job-export.server";
+import type { BlastJobStore } from "./blast-job-store.server";
 
 export * from "./blast-job-shared.server";
 
@@ -107,6 +109,7 @@ async function analyzeContact(
   aiConfig: BlastAiConfig,
   state: BlastJobState,
   log: (l: BlastLogEntry["level"], m: string) => void,
+  preloaded: Record<string, SlimMessage[]> | null,
 ): Promise<BlastReply> {
   const dateStartMs = Date.parse(`${input.dateStart}T00:00:00.000Z`);
   const dateEndMs = Date.parse(`${input.dateEnd}T23:59:59.999Z`) + 14 * 86_400_000;
@@ -171,7 +174,7 @@ async function analyzeContact(
   if (state.exportMode === "export") {
     // Messages were already loaded in bulk — no CRM call needed.
     fetched = {
-      messages: state.messagesByContact?.[contact.id] || [],
+      messages: preloaded?.[contact.id] || [],
       name: "",
       conversationCount: 0,
     };
@@ -278,6 +281,7 @@ async function analyzeContactsBatch(
   aiConfig: BlastAiConfig,
   state: BlastJobState,
   log: JobLog,
+  store: BlastJobStore,
 ) {
   // In bulk-tag mode, untagged contacts are skipped instantly (no CRM call)
   // and don't count toward the per-step batch size.
@@ -296,14 +300,23 @@ async function analyzeContactsBatch(
     }
     batch.push(c);
   }
-  if (skipped) state.stats.missingTag = (state.stats.missingTag || 0) + skipped;
   const searchInput = tagSet ? { ...input, replyTag: "" } : input;
+  let preloaded: Record<string, SlimMessage[]> | null = null;
+  if (bulk && batch.length) {
+    preloaded = await store.loadMessages(batch.map((c) => c.id));
+    // Older runs may still hold messages in the progress record.
+    for (const c of batch) {
+      const legacy = state.messagesByContact?.[c.id];
+      if (legacy?.length && !preloaded[c.id]?.length) preloaded[c.id] = legacy;
+    }
+  }
   const results = batch.length
     ? await mapWithConcurrency(batch, bulk ? 5 : 2, (c) =>
-        analyzeContact(client, token, c, searchInput, aiConfig, state, log),
+        analyzeContact(client, token, c, searchInput, aiConfig, state, log, preloaded),
       )
     : [];
-  state.replies.push(...results);
+  await store.saveReplies(results);
+  if (skipped) state.stats.missingTag = (state.stats.missingTag || 0) + skipped;
   state.contactIndex = idx;
   const analyzed = results.filter((r) => r.analyzed).length;
   if (batch.length)
@@ -319,8 +332,9 @@ export function buildAnalysis(
   input: BlastJobInput,
   state: BlastJobState,
   aiConfig: BlastAiConfig,
+  allReplies?: BlastReply[],
 ): BlastAnalysis {
-  const replies = state.replies;
+  const replies = allReplies ?? state.replies;
   const analyzed = replies.filter((r) => r.analyzed);
   const counts = analyzed.reduce<Record<string, number>>((acc, r) => {
     acc[r.classification] = (acc[r.classification] || 0) + 1;
@@ -387,19 +401,26 @@ export async function advanceBlastJob(opts: {
   input: BlastJobInput;
   aiConfig: BlastAiConfig;
   state: BlastJobState;
+  store: BlastJobStore;
 }): Promise<{ state: BlastJobState; logs: BlastLogEntry[] }> {
-  const { client, token, input, aiConfig, state } = opts;
+  const { client, token, input, aiConfig, state, store } = opts;
   const logs: BlastLogEntry[] = [];
   const log = (level: BlastLogEntry["level"], message: string) =>
     logs.push({ at: new Date().toISOString(), level, message });
+
+  // Older runs kept results inside the progress record — move them out.
+  if (state.replies?.length) {
+    await store.saveReplies(state.replies);
+    state.replies = [];
+  }
 
   if (state.stage === "workflow") await resolveWorkflow(client, token, input, state, log);
   else if (state.stage === "enroll") await collectEnrollments(client, token, input, state, log);
   else if (state.stage === "tagged") await collectTaggedContacts(client, token, input, state, log);
   else if (state.stage === "export")
-    await exportConversationMessages(client, token, input, state, log);
+    await exportConversationMessages(client, token, input, state, log, store);
   else if (state.stage === "conversations")
-    await analyzeContactsBatch(client, token, input, aiConfig, state, log);
+    await analyzeContactsBatch(client, token, input, aiConfig, state, log, store);
   // Bulk-load messages before analyzing (runs that started before this existed
   // and are already mid-analysis keep their per-contact mode).
   if (state.stage === "conversations" && !state.exportMode && state.contactIndex === 0)

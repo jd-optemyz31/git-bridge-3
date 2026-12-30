@@ -375,8 +375,10 @@ export async function persistBlastAnalysis(
     scheduled_service: r.scheduledService,
     last_reply_date: r.lastReplyDate || null,
   }));
-  if (rows.length) {
-    const { error: clsErr } = await supabase.from("blast_reply_classifications").insert(rows);
+  for (let i = 0; i < rows.length; i += 500) {
+    const { error: clsErr } = await supabase
+      .from("blast_reply_classifications")
+      .insert(rows.slice(i, i + 500));
     if (clsErr) throw new Error(`Failed to save classifications: ${clsErr.message}`);
   }
   return analysisId;

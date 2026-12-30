@@ -189,6 +189,10 @@ export type BlastJobView = {
   waitMs?: number;
 };
 
+/** Columns needed for the run view — excludes the (large) progress state. */
+export const JOB_VIEW_COLUMNS =
+  "id, client_id, status, percent, phase_label, error, workflow_name, message_phrase, date_start, date_end, logs, blast_analysis_id, created_at, clients(name)";
+
 export function jobRowToView(r: any): BlastJobView {
   const c = r?.clients;
   return {

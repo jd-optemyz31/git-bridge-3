@@ -14,9 +14,13 @@ import {
   type JobLog,
 } from "./blast-job-shared.server";
 
+// The CRM stores tags in lowercase, so the search value is lowercased.
+// Variants are tried in order until one returns contacts.
 const TAG_FILTER_VARIANTS = [
+  (tag: string) => ({ field: "tags", operator: "eq", value: tag.toLowerCase() }),
+  (tag: string) => ({ field: "tags", operator: "contains", value: [tag.toLowerCase()] }),
+  (tag: string) => ({ field: "tags", operator: "contains", value: tag.toLowerCase() }),
   (tag: string) => ({ field: "tags", operator: "eq", value: tag }),
-  (tag: string) => ({ field: "tags", operator: "contains", value: tag }),
 ];
 
 export async function collectTaggedContacts(
@@ -36,11 +40,12 @@ export async function collectTaggedContacts(
   };
   if (state.tagPage === undefined) log("info", `Loading all contacts tagged "${tag}" in bulk…`);
   const ids = new Set(state.taggedIds || []);
-  for (let i = 0; i < TAG_PAGES_PER_STEP; i++) {
+  for (let i = 0; i < TAG_PAGES_PER_STEP + TAG_FILTER_VARIANTS.length; i++) {
     if (i > 0 && Date.now() - startedAt > STEP_BUDGET_MS) break;
     const page = (state.tagPage || 0) + 1;
     const variant = state.tagVariant || 0;
     const filter = TAG_FILTER_VARIANTS[variant]!(tag);
+    const hasNextVariant = variant + 1 < TAG_FILTER_VARIANTS.length;
     let payload: any;
     try {
       payload = await highLevelRequest(client, {
@@ -54,11 +59,7 @@ export async function collectTaggedContacts(
         if (i > 0) break;
         throw e;
       }
-      if (
-        [400, 422].includes(Number(e?.status)) &&
-        page === 1 &&
-        variant + 1 < TAG_FILTER_VARIANTS.length
-      ) {
+      if ([400, 422].includes(Number(e?.status)) && page === 1 && hasNextVariant) {
         state.tagVariant = variant + 1;
         continue;
       }
@@ -66,6 +67,11 @@ export async function collectTaggedContacts(
       return;
     }
     const items = extractContacts(payload);
+    // No results with this filter shape on page 1 → try the next shape.
+    if (!items.length && page === 1 && hasNextVariant) {
+      state.tagVariant = variant + 1;
+      continue;
+    }
     let tagged = 0;
     for (const c of items) {
       const id = contactId(c);
@@ -78,6 +84,11 @@ export async function collectTaggedContacts(
     state.taggedIds = [...ids];
     // The API ignored the filter (a page full of untagged contacts) → don't trust it.
     if (items.length && !tagged && page === 1) {
+      if (hasNextVariant) {
+        state.tagVariant = variant + 1;
+        state.tagPage = 0;
+        continue;
+      }
       fallback("The CRM ignored the tag filter.");
       return;
     }
@@ -87,7 +98,13 @@ export async function collectTaggedContacts(
         return;
       }
       if (!ids.size) {
-        fallback("The bulk search found no tagged contacts.");
+        log(
+          "warn",
+          `No contacts in this account have the "${tag}" tag. Check the tag name — nothing will be analyzed.`,
+        );
+        state.tagMode = "search";
+        state.taggedIds = [];
+        state.stage = "conversations";
         return;
       }
       const inWorkflow = state.contacts.filter((c) => ids.has(c.id)).length;
