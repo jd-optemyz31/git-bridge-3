@@ -375,7 +375,7 @@ export const stepBlastJob = createServerFn({ method: "POST" })
             percent: 100,
             blast_analysis_id: analysis.id,
             workflow_id: state.workflowId,
-            state: { ...state, replies: [] } as any,
+            state: { ...state, replies: [], messagesByContact: {} } as any,
             logs: logs as any,
           })
           .eq("id", data.jobId)

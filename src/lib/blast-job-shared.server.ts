@@ -5,7 +5,7 @@ import type { BlastReply } from "./blast-core.server";
 export type BlastLogEntry = { at: string; level: "info" | "warn" | "error"; message: string };
 
 export type BlastJobState = {
-  stage: "workflow" | "enroll" | "tagged" | "conversations" | "finalize" | "done";
+  stage: "workflow" | "enroll" | "tagged" | "export" | "conversations" | "finalize" | "done";
   workflowId: string;
   workflowName: string;
   windows: { startDate: string; endDate: string }[];
@@ -20,6 +20,16 @@ export type BlastJobState = {
   tagPage?: number;
   tagVariant?: number;
   taggedIds?: string[];
+  /** "export": messages pre-loaded in bulk; "per-contact": load each conversation. */
+  exportMode?: "export" | "per-contact";
+  exportWindows?: { startDate: string; endDate: string }[];
+  exportWindowIndex?: number;
+  exportCursor?: string;
+  exportPage?: number;
+  exportSeen?: number;
+  exportSeenWithContact?: number;
+  exportKept?: number;
+  messagesByContact?: Record<string, SlimMessage[]>;
   stats: {
     noConversation: number;
     noBlastMatch: number;
@@ -28,6 +38,17 @@ export type BlastJobState = {
     fetchErrors: number;
     missingTag?: number;
   };
+};
+
+export type SlimMessage = {
+  id: string;
+  contactId: string;
+  direction: string;
+  messageType: string;
+  channel: string;
+  source: string;
+  body: string;
+  dateAdded: string;
 };
 
 export type BlastJobInput = {
@@ -127,10 +148,18 @@ export function jobPercent(state: BlastJobState): { percent: number; label: stri
         percent: 20,
         label: `Loading tagged contacts (${(state.taggedIds || []).length})`,
       };
+    case "export": {
+      const total = state.exportWindows?.length || 0;
+      const r = total ? (state.exportWindowIndex || 0) / total : 0;
+      return {
+        percent: 20 + Math.round(r * 20),
+        label: `Loading messages in bulk (day ${Math.min((state.exportWindowIndex || 0) + 1, total || 1)}/${total || 1})`,
+      };
+    }
     case "conversations": {
       const r = state.contacts.length ? state.contactIndex / state.contacts.length : 1;
       return {
-        percent: 20 + Math.round(r * 75),
+        percent: 40 + Math.round(r * 55),
         label: `Analyzing conversations ${state.contactIndex}/${state.contacts.length}`,
       };
     }

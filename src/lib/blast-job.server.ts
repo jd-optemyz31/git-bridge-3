@@ -36,6 +36,7 @@ import {
 } from "./blast-job-shared.server";
 import { resolveWorkflow, collectEnrollments } from "./blast-job-enroll.server";
 import { collectTaggedContacts } from "./blast-job-tags.server";
+import { exportConversationMessages } from "./blast-job-export.server";
 
 export * from "./blast-job-shared.server";
 
@@ -166,21 +167,35 @@ async function analyzeContact(
     }
   }
 
-  let fetched;
-  try {
-    fetched = await fetchContactMessages(client, token, contact.id, dateStartMs);
-  } catch (e: any) {
-    if (Number(e?.status) === 429) throw e;
-    state.stats.fetchErrors++;
-    const msg = describeApiError(e);
-    log("error", `${contact.name || contact.id}: could not load conversation — ${msg}`);
-    return notAnalyzed("Fetch error", msg);
+  let fetched: { messages: any[]; name: string; conversationCount: number };
+  if (state.exportMode === "export") {
+    // Messages were already loaded in bulk — no CRM call needed.
+    fetched = {
+      messages: state.messagesByContact?.[contact.id] || [],
+      name: "",
+      conversationCount: 0,
+    };
+  } else {
+    try {
+      fetched = await fetchContactMessages(client, token, contact.id, dateStartMs);
+    } catch (e: any) {
+      if (Number(e?.status) === 429) throw e;
+      state.stats.fetchErrors++;
+      const msg = describeApiError(e);
+      log("error", `${contact.name || contact.id}: could not load conversation — ${msg}`);
+      return notAnalyzed("Fetch error", msg);
+    }
   }
   if (fetched.name && !contact.name && base.contactName === contact.id)
     base.contactName = fetched.name;
   if (!fetched.messages.length) {
     state.stats.noConversation++;
-    return notAnalyzed("No conversation", "No conversation messages were found for this contact.");
+    return notAnalyzed(
+      "No conversation",
+      state.exportMode === "export"
+        ? "No conversation messages were found for this contact in the selected dates."
+        : "No conversation messages were found for this contact.",
+    );
   }
 
   const ordered = fetched.messages
@@ -267,10 +282,13 @@ async function analyzeContactsBatch(
   // In bulk-tag mode, untagged contacts are skipped instantly (no CRM call)
   // and don't count toward the per-step batch size.
   const tagSet = state.tagMode === "search" ? new Set(state.taggedIds || []) : null;
+  const bulk = state.exportMode === "export";
+  // With bulk-exported messages only AI calls remain, so bigger batches are safe.
+  const perStep = bulk ? 10 : CONTACTS_PER_STEP;
   const batch: { id: string; name: string }[] = [];
   let idx = state.contactIndex;
   let skipped = 0;
-  while (idx < state.contacts.length && batch.length < CONTACTS_PER_STEP) {
+  while (idx < state.contacts.length && batch.length < perStep) {
     const c = state.contacts[idx++]!;
     if (tagSet && !tagSet.has(c.id)) {
       skipped++;
@@ -281,7 +299,7 @@ async function analyzeContactsBatch(
   if (skipped) state.stats.missingTag = (state.stats.missingTag || 0) + skipped;
   const searchInput = tagSet ? { ...input, replyTag: "" } : input;
   const results = batch.length
-    ? await mapWithConcurrency(batch, 2, (c) =>
+    ? await mapWithConcurrency(batch, bulk ? 5 : 2, (c) =>
         analyzeContact(client, token, c, searchInput, aiConfig, state, log),
       )
     : [];
@@ -378,7 +396,14 @@ export async function advanceBlastJob(opts: {
   if (state.stage === "workflow") await resolveWorkflow(client, token, input, state, log);
   else if (state.stage === "enroll") await collectEnrollments(client, token, input, state, log);
   else if (state.stage === "tagged") await collectTaggedContacts(client, token, input, state, log);
+  else if (state.stage === "export")
+    await exportConversationMessages(client, token, input, state, log);
   else if (state.stage === "conversations")
     await analyzeContactsBatch(client, token, input, aiConfig, state, log);
+  // Bulk-load messages before analyzing (runs that started before this existed
+  // and are already mid-analysis keep their per-contact mode).
+  if (state.stage === "conversations" && !state.exportMode && state.contactIndex === 0)
+    state.stage = "export";
+  else if (state.stage === "conversations" && !state.exportMode) state.exportMode = "per-contact";
   return { state, logs };
 }
