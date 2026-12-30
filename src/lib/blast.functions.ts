@@ -410,12 +410,14 @@ export const stepBlastJob = createServerFn({ method: "POST" })
       return jobRowToView(updated);
     } catch (e: any) {
       if (Number(e?.status) === 429) {
-        // Rate limited: keep the run alive, save nothing but a log line, pause and retry.
+        // Rate limited: keep the run alive and tell the browser how long to pause
+        // (the CRM's Retry-After when given, else 20s; capped at 2 minutes).
+        const waitMs = Math.min(Math.max(Number(e?.retryAfterMs) || 0, 20_000), 120_000);
         const logs = appendLogs(existingLogs, [
           {
             at: new Date().toISOString(),
             level: "warn",
-            message: "CRM rate limit reached — pausing 20 seconds, then continuing automatically.",
+            message: `CRM rate limit reached — pausing ${Math.round(waitMs / 1000)} seconds, then continuing automatically.`,
           },
         ]);
         const { data: updated } = await context.supabase
@@ -424,7 +426,7 @@ export const stepBlastJob = createServerFn({ method: "POST" })
           .eq("id", data.jobId)
           .select("*, clients(name)")
           .single();
-        return { ...jobRowToView(updated ?? { ...row, logs }), waitMs: 20_000 };
+        return { ...jobRowToView(updated ?? { ...row, logs }), waitMs };
       }
       return fail(describeApiError(e));
     }
@@ -459,7 +461,7 @@ export const cancelBlastJob = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
-// Re-open a failed run so it continues from its last saved step.
+// Re-open a failed, cancelled or stalled run so it continues from its last saved step.
 export const resumeBlastJob = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((data) => cancelSchema.parse(data))
@@ -468,7 +470,7 @@ export const resumeBlastJob = createServerFn({ method: "POST" })
       .from("blast_jobs")
       .update({ status: "running", error: null, phase_label: "Resuming" })
       .eq("id", data.jobId)
-      .in("status", ["failed", "running"]);
+      .in("status", ["failed", "running", "cancelled"]);
     if (error) throw new Error(error.message);
     return { ok: true };
   });

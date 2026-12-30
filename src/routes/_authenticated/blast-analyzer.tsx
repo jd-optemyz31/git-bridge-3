@@ -85,14 +85,24 @@ function BlastAnalyzerPage() {
           next = await stepFn({ data: { jobId } });
           consecutiveNetworkErrors = 0;
         } catch (e) {
+          // Dropped/timed-out step: progress is saved server-side, so back off and retry.
           consecutiveNetworkErrors++;
-          if (consecutiveNetworkErrors >= 3) {
+          if (consecutiveNetworkErrors >= 8) {
             toast.error(
-              `Connection problem: ${(e as Error).message}. Use Resume in Recent runs to continue.`,
+              `Connection problem: ${(e as Error).message}. Press Resume to continue — no progress is lost.`,
             );
             break;
           }
-          await new Promise((r) => setTimeout(r, 2000));
+          const delay = Math.min(30_000, 2000 * 2 ** (consecutiveNetworkErrors - 1));
+          setJob((j) =>
+            j
+              ? { ...j, phaseLabel: `Connection hiccup — retrying in ${Math.round(delay / 1000)}s` }
+              : j,
+          );
+          const until = Date.now() + delay;
+          while (!stopRef.current && Date.now() < until) {
+            await new Promise((r) => setTimeout(r, 500));
+          }
           continue;
         }
         setJob(next);
@@ -160,7 +170,7 @@ function BlastAnalyzerPage() {
 
   async function handleResume(j: BlastJobView) {
     try {
-      if (j.status === "failed") await resumeFn({ data: { jobId: j.id } });
+      if (j.status !== "running") await resumeFn({ data: { jobId: j.id } });
       setJob({ ...j, status: "running", error: null, phaseLabel: "Resuming" });
       void drive(j.id);
     } catch (e) {
@@ -312,7 +322,7 @@ function BlastAnalyzerPage() {
                 {job.error}
               </p>
             )}
-            {job.status === "failed" && !running && (
+            {job.status !== "done" && !running && (
               <Button size="sm" variant="outline" onClick={() => handleResume(job)}>
                 <Play className="mr-1 h-3.5 w-3.5" /> Resume from where it stopped
               </Button>
@@ -455,7 +465,7 @@ function JobRow({
           {new Date(job.createdAt).toLocaleString()}
         </span>
         <StatusBadge status={job.status} />
-        {(job.status === "running" || job.status === "failed") && (
+        {job.status !== "done" && (
           <Button size="sm" variant="outline" disabled={disabled} onClick={onResume}>
             <Play className="mr-1 h-3.5 w-3.5" /> Resume
           </Button>

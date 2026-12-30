@@ -50,6 +50,17 @@ function assertHighLevelReadOnly(method: string, endpointPath: string) {
   throw new Error(`Blocked CRM API operation: ${key}`);
 }
 
+// Proactive pacing: keep well under the CRM burst limit (~100 requests / 10s)
+// by spacing calls at least MIN_GAP_MS apart within this server instance.
+const MIN_GAP_MS = 150;
+let nextSlot = 0;
+async function paceRequests() {
+  const now = Date.now();
+  const slot = Math.max(now, nextSlot);
+  nextSlot = slot + MIN_GAP_MS;
+  if (slot > now) await new Promise((r) => setTimeout(r, slot - now));
+}
+
 export async function highLevelRequest(
   client: HlClient,
   opts: {
@@ -85,17 +96,19 @@ export async function highLevelRequest(
   };
   if (opts.body) init.body = JSON.stringify(opts.body);
 
-  // Retry rate-limit / transient errors with backoff (honors Retry-After).
+  // Short in-request retries only (so a single step never runs long). Longer
+  // waits are handed back to the job runner, which pauses between steps.
   const retryable = new Set([429, 502, 503, 504]);
   let response: Response;
+  let retryAfterMs = 0;
   for (let attempt = 0; ; attempt += 1) {
+    await paceRequests();
     response = await fetch(url, init);
-    if (!retryable.has(response.status) || attempt >= 3) break;
-    const retryAfter = Number(response.headers.get("retry-after"));
-    const wait =
-      Number.isFinite(retryAfter) && retryAfter > 0
-        ? Math.min(retryAfter * 1000, 10_000)
-        : 1000 * 2 ** attempt;
+    if (!retryable.has(response.status)) break;
+    const header = Number(response.headers.get("retry-after"));
+    retryAfterMs = Number.isFinite(header) && header > 0 ? header * 1000 : 0;
+    const wait = retryAfterMs || 1000 * 2 ** attempt;
+    if (attempt >= 2 || wait > 5_000) break;
     await response.text().catch(() => "");
     await new Promise((r) => setTimeout(r, wait));
   }
@@ -103,8 +116,9 @@ export async function highLevelRequest(
   const raw = await response.text();
   const payload = raw ? parseJsonMaybe(raw) : {};
   if (!response.ok) {
-    const error: any = new Error("HighLevel API request failed.");
+    const error: any = new Error("CRM API request failed.");
     error.status = response.status;
+    if (retryAfterMs) error.retryAfterMs = retryAfterMs;
     error.detail = sanitizeApiDetail(
       typeof payload === "string" ? payload : payload?.message || payload?.error || raw,
     );

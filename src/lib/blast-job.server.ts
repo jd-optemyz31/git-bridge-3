@@ -24,123 +24,20 @@ import { classifyBlastReplyWithAi, type BlastAiConfig } from "./blast-ai.server"
 import { detectScheduledService } from "./blast-schedule.server";
 import { mapWithConcurrency } from "./blast-progress.server";
 import type { BlastAnalysis, BlastReply } from "./blast-core.server";
+import {
+  AUTOMATED_SOURCES,
+  CONTACTS_PER_STEP,
+  MAX_MESSAGE_PAGES,
+  describeApiError,
+  type BlastJobInput,
+  type BlastJobState,
+  type BlastLogEntry,
+  type JobLog,
+} from "./blast-job-shared.server";
+import { resolveWorkflow, collectEnrollments } from "./blast-job-enroll.server";
+import { collectTaggedContacts } from "./blast-job-tags.server";
 
-export type BlastLogEntry = { at: string; level: "info" | "warn" | "error"; message: string };
-
-export type BlastJobState = {
-  stage: "workflow" | "enroll" | "conversations" | "finalize" | "done";
-  workflowId: string;
-  workflowName: string;
-  windows: { startDate: string; endDate: string }[];
-  windowIndex: number;
-  cursor: { referenceId: string; referenceCreatedAt: string } | null;
-  logsVersion: string;
-  contacts: { id: string; name: string }[];
-  contactIndex: number;
-  replies: BlastReply[];
-  stats: {
-    noConversation: number;
-    noBlastMatch: number;
-    matchedNoReply: number;
-    automatedSourceMatches: number;
-    fetchErrors: number;
-    missingTag?: number;
-  };
-};
-
-export type BlastJobInput = {
-  dateStart: string;
-  dateEnd: string;
-  workflowName: string;
-  messagePhrase: string;
-  replyTag?: string;
-};
-
-const AUTOMATED_SOURCES = new Set(["workflow", "bulk_actions", "campaign"]);
-const ENROLL_PAGES_PER_STEP = 8;
-const CONTACTS_PER_STEP = 6;
-const MAX_MESSAGE_PAGES = 5;
-const MAX_LOGS = 400;
-
-export function initialJobState(): BlastJobState {
-  return {
-    stage: "workflow",
-    workflowId: "",
-    workflowName: "",
-    windows: [],
-    windowIndex: 0,
-    cursor: null,
-    logsVersion: "v4",
-    contacts: [],
-    contactIndex: 0,
-    replies: [],
-    stats: {
-      noConversation: 0,
-      noBlastMatch: 0,
-      matchedNoReply: 0,
-      automatedSourceMatches: 0,
-      fetchErrors: 0,
-    },
-  };
-}
-
-export function appendLogs(existing: BlastLogEntry[], added: BlastLogEntry[]): BlastLogEntry[] {
-  const all = [...existing, ...added];
-  return all.length > MAX_LOGS ? all.slice(all.length - MAX_LOGS) : all;
-}
-
-export function describeApiError(error: any): string {
-  const status = error?.status ? `${error.status}` : "";
-  const detail = error?.detail ? String(error.detail) : "";
-  const base = String(error?.message || "Unknown error");
-  if (status === "401")
-    return (
-      `CRM rejected the private integration token (401). ${detail}`.trim() +
-      " Check the token and its scopes on the Clients page."
-    );
-  if (status === "403" && /WORKFLOW_API_NOT_ENABLED/i.test(detail))
-    return "Workflow API is not enabled for this sub-account. Turn on Settings → Labs → Workflows API & MCP in that sub-account, then retry.";
-  if (status === "403")
-    return `CRM refused access (403). ${detail} Make sure the token belongs to this location and has the needed scopes.`.trim();
-  if (status === "429") return "CRM rate limit reached (429). Wait a minute and resume the run.";
-  return [base, status && `(status ${status})`, detail].filter(Boolean).join(" ");
-}
-
-function thirtyDayWindows(dateStart: string, dateEnd: string) {
-  const start = Date.parse(`${dateStart}T00:00:00.000Z`);
-  const end = Date.parse(`${dateEnd}T23:59:59.999Z`);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end)
-    throw new Error("A valid date range is required.");
-  const day = 86_400_000;
-  const windows: { startDate: string; endDate: string }[] = [];
-  for (let s = start; s <= end; s += 30 * day) {
-    windows.push({
-      startDate: new Date(s).toISOString(),
-      endDate: new Date(Math.min(end, s + 30 * day - 1)).toISOString(),
-    });
-  }
-  return windows;
-}
-
-function logContactId(log: any): string {
-  return (
-    valueText(log, ["contactId", "contact_id"]) ||
-    valueText(log?.contact || {}, ["id", "_id"]) ||
-    ""
-  );
-}
-function logContactName(log: any): string {
-  const c = log?.contact || {};
-  const full = [c.firstName, c.lastName].filter(Boolean).join(" ").trim();
-  return (
-    valueText(log, ["contactName", "contact_name", "fullName", "name"]) ||
-    c.name ||
-    full ||
-    c.email ||
-    log?.email ||
-    ""
-  );
-}
+export * from "./blast-job-shared.server";
 
 function threadMessage(m: any) {
   return {
@@ -154,165 +51,6 @@ function threadMessage(m: any) {
 // ---------------------------------------------------------------------------
 // Stages
 // ---------------------------------------------------------------------------
-
-async function resolveWorkflow(
-  client: HlClient,
-  token: string,
-  input: BlastJobInput,
-  state: BlastJobState,
-  log: (l: BlastLogEntry["level"], m: string) => void,
-) {
-  log("info", `Looking up workflow "${input.workflowName}" in the CRM…`);
-  const payload = await highLevelRequest(client, {
-    method: "GET",
-    endpointPath: "/workflows/",
-    token,
-    query: { locationId: client.locationId },
-  });
-  const workflows: any[] = Array.isArray(payload?.workflows) ? payload.workflows : [];
-  log("info", `${workflows.length} workflow(s) found in this location.`);
-  const needle = input.workflowName.trim().toLowerCase();
-  const exact = workflows.filter(
-    (w) =>
-      String(w.id) === input.workflowName.trim() || String(w.name || "").toLowerCase() === needle,
-  );
-  const partial = workflows.filter((w) =>
-    String(w.name || "")
-      .toLowerCase()
-      .includes(needle),
-  );
-  const matches = exact.length ? exact : partial;
-  if (!matches.length) {
-    throw new Error(
-      `No workflow named "${input.workflowName}" was found. Check the spelling (names are matched case-insensitively).`,
-    );
-  }
-  if (matches.length > 1) {
-    throw new Error(
-      `"${input.workflowName}" matches ${matches.length} workflows: ${matches
-        .slice(0, 8)
-        .map((w) => `"${w.name}"`)
-        .join(", ")}. Enter the full exact name.`,
-    );
-  }
-  const wf = matches[0];
-  state.workflowId = String(wf.id);
-  state.workflowName = String(wf.name || wf.id);
-  state.windows = thirtyDayWindows(input.dateStart, input.dateEnd);
-  state.windowIndex = 0;
-  state.cursor = null;
-  state.stage = "enroll";
-  log("info", `Using workflow "${state.workflowName}" (${wf.status || "unknown status"}).`);
-  const sixtyDaysAgo = Date.now() - 60 * 86_400_000;
-  if (Date.parse(`${input.dateStart}T00:00:00.000Z`) < sixtyDaysAgo) {
-    log(
-      "warn",
-      "The CRM only keeps workflow logs for the last 60 days. Contacts who entered before that will not be found.",
-    );
-  }
-}
-
-async function fetchWorkflowLogPage(
-  client: HlClient,
-  token: string,
-  state: BlastJobState,
-  window: { startDate: string; endDate: string },
-) {
-  const versions = state.logsVersion === "v3" ? ["v3"] : ["v4", "v3"];
-  let lastError: any;
-  for (const version of versions) {
-    try {
-      const payload = await highLevelRequest(client, {
-        method: "GET",
-        endpointPath: `/workflows/${state.workflowId}/logs`,
-        token,
-        apiVersion: version,
-        query: {
-          locationId: client.locationId,
-          statuses: "added_to_workflow",
-          startDate: window.startDate,
-          endDate: window.endDate,
-          limit: 100,
-          ...(state.cursor
-            ? {
-                action: "next",
-                referenceId: state.cursor.referenceId,
-                referenceCreatedAt: state.cursor.referenceCreatedAt,
-              }
-            : {}),
-        },
-      });
-      state.logsVersion = version;
-      return payload;
-    } catch (e: any) {
-      lastError = e;
-      if (![400, 401].includes(Number(e?.status))) throw e;
-    }
-  }
-  throw lastError;
-}
-
-async function collectEnrollments(
-  client: HlClient,
-  token: string,
-  state: BlastJobState,
-  log: (l: BlastLogEntry["level"], m: string) => void,
-) {
-  const known = new Set(state.contacts.map((c) => c.id));
-  for (let i = 0; i < ENROLL_PAGES_PER_STEP; i++) {
-    const window = state.windows[state.windowIndex];
-    if (!window) {
-      state.stage = "conversations";
-      log(
-        "info",
-        `${state.contacts.length} unique contact(s) went through the workflow in this date range.`,
-      );
-      if (!state.contacts.length) {
-        log(
-          "warn",
-          "No contacts entered this workflow in the selected dates. Check the date range and workflow name.",
-        );
-      }
-      return;
-    }
-    let payload: any;
-    try {
-      payload = await fetchWorkflowLogPage(client, token, state, window);
-    } catch (e: any) {
-      // Keep the pages already collected in this step; the next step retries.
-      if (Number(e?.status) === 429 && i > 0) {
-        log("warn", "CRM rate limit hit — saving progress and pausing before the next page.");
-        return;
-      }
-      throw e;
-    }
-    const logs: any[] = Array.isArray(payload?.logs) ? payload.logs : [];
-    let added = 0;
-    for (const entry of logs) {
-      const id = logContactId(entry);
-      if (!id || known.has(id)) continue;
-      known.add(id);
-      state.contacts.push({ id, name: logContactName(entry) });
-      added++;
-    }
-    const next = payload?.nextCursor;
-    if (next && next.referenceId && next.referenceCreatedAt) {
-      state.cursor = {
-        referenceId: String(next.referenceId),
-        referenceCreatedAt: String(next.referenceCreatedAt),
-      };
-    } else {
-      log(
-        "info",
-        `Window ${state.windowIndex + 1}/${state.windows.length} done (${window.startDate.slice(0, 10)} → ${window.endDate.slice(0, 10)}).`,
-      );
-      state.windowIndex += 1;
-      state.cursor = null;
-    }
-    if (added)
-      log("info", `+${added} contact(s) from workflow logs (total ${state.contacts.length}).`);
-  }
-}
 
 async function fetchContactMessages(
   client: HlClient,
@@ -524,23 +262,37 @@ async function analyzeContactsBatch(
   input: BlastJobInput,
   aiConfig: BlastAiConfig,
   state: BlastJobState,
-  log: (l: BlastLogEntry["level"], m: string) => void,
+  log: JobLog,
 ) {
-  const batch = state.contacts.slice(state.contactIndex, state.contactIndex + CONTACTS_PER_STEP);
-  if (!batch.length) {
-    state.stage = "finalize";
-    return;
+  // In bulk-tag mode, untagged contacts are skipped instantly (no CRM call)
+  // and don't count toward the per-step batch size.
+  const tagSet = state.tagMode === "search" ? new Set(state.taggedIds || []) : null;
+  const batch: { id: string; name: string }[] = [];
+  let idx = state.contactIndex;
+  let skipped = 0;
+  while (idx < state.contacts.length && batch.length < CONTACTS_PER_STEP) {
+    const c = state.contacts[idx++]!;
+    if (tagSet && !tagSet.has(c.id)) {
+      skipped++;
+      continue;
+    }
+    batch.push(c);
   }
-  const results = await mapWithConcurrency(batch, 2, (c) =>
-    analyzeContact(client, token, c, input, aiConfig, state, log),
-  );
+  if (skipped) state.stats.missingTag = (state.stats.missingTag || 0) + skipped;
+  const searchInput = tagSet ? { ...input, replyTag: "" } : input;
+  const results = batch.length
+    ? await mapWithConcurrency(batch, 2, (c) =>
+        analyzeContact(client, token, c, searchInput, aiConfig, state, log),
+      )
+    : [];
   state.replies.push(...results);
-  state.contactIndex += batch.length;
+  state.contactIndex = idx;
   const analyzed = results.filter((r) => r.analyzed).length;
-  log(
-    "info",
-    `Checked ${state.contactIndex}/${state.contacts.length} contacts (${analyzed} reply/replies classified in this batch).`,
-  );
+  if (batch.length)
+    log(
+      "info",
+      `Checked ${state.contactIndex}/${state.contacts.length} contacts (${analyzed} reply/replies classified in this batch).`,
+    );
   if (state.contactIndex >= state.contacts.length) state.stage = "finalize";
 }
 
@@ -624,72 +376,9 @@ export async function advanceBlastJob(opts: {
     logs.push({ at: new Date().toISOString(), level, message });
 
   if (state.stage === "workflow") await resolveWorkflow(client, token, input, state, log);
-  else if (state.stage === "enroll") await collectEnrollments(client, token, state, log);
+  else if (state.stage === "enroll") await collectEnrollments(client, token, input, state, log);
+  else if (state.stage === "tagged") await collectTaggedContacts(client, token, input, state, log);
   else if (state.stage === "conversations")
     await analyzeContactsBatch(client, token, input, aiConfig, state, log);
   return { state, logs };
-}
-
-export function jobPercent(state: BlastJobState): { percent: number; label: string } {
-  switch (state.stage) {
-    case "workflow":
-      return { percent: 2, label: "Finding workflow" };
-    case "enroll": {
-      const r = state.windows.length ? state.windowIndex / state.windows.length : 0;
-      return {
-        percent: 5 + Math.round(r * 15),
-        label: `Loading workflow contacts (${state.contacts.length})`,
-      };
-    }
-    case "conversations": {
-      const r = state.contacts.length ? state.contactIndex / state.contacts.length : 1;
-      return {
-        percent: 20 + Math.round(r * 75),
-        label: `Analyzing conversations ${state.contactIndex}/${state.contacts.length}`,
-      };
-    }
-    case "finalize":
-      return { percent: 97, label: "Saving report" };
-    default:
-      return { percent: 100, label: "Complete" };
-  }
-}
-
-export type BlastJobView = {
-  id: string;
-  clientId: string;
-  clientName: string | null;
-  status: string;
-  percent: number;
-  phaseLabel: string;
-  error: string | null;
-  workflowName: string;
-  messagePhrase: string;
-  dateStart: string;
-  dateEnd: string;
-  logs: BlastLogEntry[];
-  analysisId: string | null;
-  createdAt: string;
-  /** Set when the server asks the browser to pause before the next step (rate limit). */
-  waitMs?: number;
-};
-
-export function jobRowToView(r: any): BlastJobView {
-  const c = r?.clients;
-  return {
-    id: r.id,
-    clientId: r.client_id,
-    clientName: c && typeof c === "object" ? (c.name ?? null) : null,
-    status: r.status,
-    percent: r.percent ?? 0,
-    phaseLabel: r.phase_label ?? "",
-    error: r.error ?? null,
-    workflowName: r.workflow_name ?? "",
-    messagePhrase: r.message_phrase ?? "",
-    dateStart: r.date_start ?? "",
-    dateEnd: r.date_end ?? "",
-    logs: Array.isArray(r.logs) ? r.logs : [],
-    analysisId: r.blast_analysis_id ?? null,
-    createdAt: r.created_at,
-  };
 }
