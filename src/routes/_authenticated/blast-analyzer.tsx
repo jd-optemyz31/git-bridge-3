@@ -59,6 +59,7 @@ function BlastAnalyzerPage() {
   const [end, setEnd] = useState("");
   const [workflowName, setWorkflowName] = useState("");
   const [phrase, setPhrase] = useState("");
+  const [replyTag, setReplyTag] = useState("");
   const [job, setJob] = useState<BlastJobView | null>(null);
   const [running, setRunning] = useState(false);
   const stopRef = useRef(false);
@@ -109,7 +110,14 @@ function BlastAnalyzerPage() {
   async function handleStart() {
     try {
       const { jobId } = await startFn({
-        data: { clientId, dateStart: start, dateEnd: end, workflowName, messagePhrase: phrase },
+        data: {
+          clientId,
+          dateStart: start,
+          dateEnd: end,
+          workflowName,
+          messagePhrase: phrase,
+          replyTag: replyTag.trim(),
+        },
       });
       setJob({
         id: jobId,
@@ -220,6 +228,18 @@ function BlastAnalyzerPage() {
                 <div className="space-y-2">
                   <Label htmlFor="be">End date</Label>
                   <Input id="be" type="date" value={end} onChange={(e) => setEnd(e.target.value)} />
+                </div>
+                <div className="space-y-2 sm:col-span-2">
+                  <Label htmlFor="rt">Reply tag (optional)</Label>
+                  <Input
+                    id="rt"
+                    placeholder="e.g. form lead — leave blank to analyze everyone"
+                    value={replyTag}
+                    onChange={(e) => setReplyTag(e.target.value)}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    If set, only workflow contacts who also have this tag are analyzed.
+                  </p>
                 </div>
                 <div className="space-y-2 sm:col-span-2">
                   <Label htmlFor="bp">Blast message phrase (required)</Label>

@@ -234,6 +234,7 @@ const startSchema = z.object({
   dateEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   workflowName: z.string().trim().min(1, "Workflow name is required").max(200),
   messagePhrase: z.string().trim().min(3, "Blast message phrase is required").max(500),
+  replyTag: z.string().trim().max(200).optional().default(""),
 });
 
 export type RunBlastResult = {
@@ -259,7 +260,7 @@ export const startBlastJob = createServerFn({ method: "POST" })
       {
         at: new Date().toISOString(),
         level: "info",
-        message: `Run started for ${clientRow.name}: workflow "${data.workflowName}", ${data.dateStart} → ${data.dateEnd}, phrase "${data.messagePhrase}".`,
+        message: `Run started for ${clientRow.name}: workflow "${data.workflowName}", ${data.dateStart} → ${data.dateEnd}, phrase "${data.messagePhrase}"${data.replyTag ? `, only contacts tagged "${data.replyTag}"` : ""}.`,
       },
       {
         at: new Date().toISOString(),
@@ -278,7 +279,7 @@ export const startBlastJob = createServerFn({ method: "POST" })
         phase: "workflow",
         phase_label: "Finding workflow",
         percent: 1,
-        reply_tag: "",
+        reply_tag: data.replyTag || "",
         message_phrase: data.messagePhrase,
         workflow_name: data.workflowName,
         date_start: data.dateStart,
@@ -315,6 +316,7 @@ export const stepBlastJob = createServerFn({ method: "POST" })
       dateEnd: row.date_end,
       workflowName: row.workflow_name || "",
       messagePhrase: row.message_phrase || "",
+      replyTag: row.reply_tag || "",
     };
 
     const fail = async (message: string) => {

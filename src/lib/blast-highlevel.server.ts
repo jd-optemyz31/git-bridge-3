@@ -32,6 +32,7 @@ const HIGHLEVEL_READ_ALLOWLIST = new Set([
 const HIGHLEVEL_READ_PATTERNS = [
   /^GET \/workflows\/[A-Za-z0-9_-]+\/logs$/,
   /^GET \/conversations\/[A-Za-z0-9_-]+\/messages$/,
+  /^GET \/contacts\/[A-Za-z0-9_-]+$/,
 ];
 
 export type HlClient = {

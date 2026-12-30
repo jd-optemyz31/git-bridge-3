@@ -5,6 +5,7 @@
 
 import crypto from "node:crypto";
 import {
+  contactHasTag,
   isInboundMessage,
   isOutboundMessage,
   messageText,
@@ -43,6 +44,7 @@ export type BlastJobState = {
     matchedNoReply: number;
     automatedSourceMatches: number;
     fetchErrors: number;
+    missingTag?: number;
   };
 };
 
@@ -51,6 +53,7 @@ export type BlastJobInput = {
   dateEnd: string;
   workflowName: string;
   messagePhrase: string;
+  replyTag?: string;
 };
 
 const AUTOMATED_SOURCES = new Set(["workflow", "bulk_actions", "campaign"]);
@@ -389,6 +392,30 @@ async function analyzeContact(
     ...extra,
   });
 
+  const replyTag = (input.replyTag || "").trim();
+  if (replyTag) {
+    try {
+      const payload = await highLevelRequest(client, {
+        method: "GET",
+        endpointPath: `/contacts/${contact.id}`,
+        token,
+      });
+      const record = payload?.contact || payload;
+      const full = [record?.firstName, record?.lastName].filter(Boolean).join(" ").trim();
+      if (!contact.name && (record?.contactName || full))
+        base.contactName = record.contactName || full;
+      if (!contactHasTag(record, replyTag)) {
+        state.stats.missingTag = (state.stats.missingTag || 0) + 1;
+        return notAnalyzed("Missing tag", `This contact does not have the "${replyTag}" tag.`);
+      }
+    } catch (e) {
+      state.stats.fetchErrors++;
+      const msg = describeApiError(e);
+      log("error", `${contact.name || contact.id}: could not load contact tags — ${msg}`);
+      return notAnalyzed("Fetch error", msg);
+    }
+  }
+
   let fetched;
   try {
     fetched = await fetchContactMessages(client, token, contact.id, dateStartMs);
@@ -398,7 +425,8 @@ async function analyzeContact(
     log("error", `${contact.name || contact.id}: could not load conversation — ${msg}`);
     return notAnalyzed("Fetch error", msg);
   }
-  if (fetched.name && !contact.name) base.contactName = fetched.name;
+  if (fetched.name && !contact.name && base.contactName === contact.id)
+    base.contactName = fetched.name;
   if (!fetched.messages.length) {
     state.stats.noConversation++;
     return notAnalyzed("No conversation", "No conversation messages were found for this contact.");
@@ -529,7 +557,7 @@ export function buildAnalysis(
     clientName: client.name,
     dateStart: input.dateStart,
     dateEnd: input.dateEnd,
-    replyTag: "",
+    replyTag: input.replyTag || "",
     workflowName: state.workflowName,
     messagePhrase: input.messagePhrase,
     messageType: "SMS",
@@ -548,6 +576,9 @@ export function buildAnalysis(
     needsReviewCount: counts["Needs review"] || 0,
     summary: [
       `${total} contact(s) went through the "${state.workflowName}" workflow in the selected dates.`,
+      input.replyTag
+        ? `${total - (state.stats.missingTag || 0) - (state.stats.fetchErrors || 0)} of them have the "${input.replyTag}" tag; ${state.stats.missingTag || 0} without the tag were skipped.`
+        : "",
       `${matched} had the blast message (matched by phrase${state.stats.automatedSourceMatches ? ", sent by automation" : ""}) in their conversation.`,
       `${analyzed.length} replied after that blast and were classified.`,
       `${state.stats.matchedNoReply} received the blast but did not reply.`,
