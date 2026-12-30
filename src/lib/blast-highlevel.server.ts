@@ -26,7 +26,13 @@ const HIGHLEVEL_READ_ALLOWLIST = new Set([
   "POST /opportunities/search",
   "GET /workflows",
   "GET /workflows/",
+  "POST /workflows/search",
 ]);
+// Read-only endpoints with an ID in the path.
+const HIGHLEVEL_READ_PATTERNS = [
+  /^GET \/workflows\/[A-Za-z0-9_-]+\/logs$/,
+  /^GET \/conversations\/[A-Za-z0-9_-]+\/messages$/,
+];
 
 export type HlClient = {
   id: string;
@@ -38,9 +44,9 @@ export type HlClient = {
 function assertHighLevelReadOnly(method: string, endpointPath: string) {
   const pathname = new URL(endpointPath, HIGHLEVEL_BASE_URL).pathname;
   const key = `${method.toUpperCase()} ${pathname}`;
-  if (!HIGHLEVEL_READ_ALLOWLIST.has(key)) {
-    throw new Error(`Blocked HighLevel API operation: ${key}`);
-  }
+  if (HIGHLEVEL_READ_ALLOWLIST.has(key)) return;
+  if (HIGHLEVEL_READ_PATTERNS.some((p) => p.test(key))) return;
+  throw new Error(`Blocked CRM API operation: ${key}`);
 }
 
 export async function highLevelRequest(

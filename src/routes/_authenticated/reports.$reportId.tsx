@@ -75,6 +75,7 @@ function ReportDetailPage() {
           dateStart: data.dateStart,
           dateEnd: data.dateEnd,
           replyTag: data.replyTag,
+          workflowName: data.workflowName,
           messagePhrase: data.messagePhrase,
           analysisMethod: data.analysisMethod,
           summary: data.summary,

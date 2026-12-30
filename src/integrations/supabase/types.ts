@@ -26,6 +26,7 @@ export type Database = {
           target_type: string | null
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           action: string
           client_id?: string | null
@@ -66,6 +67,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           created_at?: string
@@ -106,6 +108,7 @@ export type Database = {
           updated_at: string
           workflow_name_or_id: string | null
         }
+        ComputedFields: never
         Insert: {
           analysis_method?: string | null
           broadcast_size?: number
@@ -121,7 +124,7 @@ export type Database = {
           neutral_count?: number
           opt_out_count?: number
           positive_count?: number
-          reply_tag: string
+          reply_tag?: string
           scheduled_count?: number
           summary?: string | null
           tagged_contact_count?: number
@@ -172,6 +175,7 @@ export type Database = {
           detail: string | null
           error: string | null
           id: string
+          logs: NonNullable<Json>
           message_phrase: string | null
           percent: number
           phase: string | null
@@ -179,10 +183,14 @@ export type Database = {
           progress: Json | null
           reply_tag: string | null
           result: Json | null
+          state: Json | null
           status: string
           updated_at: string
           user_id: string
+          workflow_id: string | null
+          workflow_name: string | null
         }
+        ComputedFields: never
         Insert: {
           blast_analysis_id?: string | null
           client_id: string
@@ -192,6 +200,7 @@ export type Database = {
           detail?: string | null
           error?: string | null
           id?: string
+          logs?: NonNullable<Json>
           message_phrase?: string | null
           percent?: number
           phase?: string | null
@@ -199,9 +208,12 @@ export type Database = {
           progress?: Json | null
           reply_tag?: string | null
           result?: Json | null
+          state?: Json | null
           status?: string
           updated_at?: string
           user_id: string
+          workflow_id?: string | null
+          workflow_name?: string | null
         }
         Update: {
           blast_analysis_id?: string | null
@@ -212,6 +224,7 @@ export type Database = {
           detail?: string | null
           error?: string | null
           id?: string
+          logs?: NonNullable<Json>
           message_phrase?: string | null
           percent?: number
           phase?: string | null
@@ -219,9 +232,12 @@ export type Database = {
           progress?: Json | null
           reply_tag?: string | null
           result?: Json | null
+          state?: Json | null
           status?: string
           updated_at?: string
           user_id?: string
+          workflow_id?: string | null
+          workflow_name?: string | null
         }
         Relationships: [
           {
@@ -257,6 +273,7 @@ export type Database = {
           scheduled_service: boolean
           summary: string | null
         }
+        ComputedFields: never
         Insert: {
           analysis_method?: string | null
           blast_analysis_id: string
@@ -319,6 +336,7 @@ export type Database = {
           timezone: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           active_pipeline_id?: string | null
           active_pipeline_name?: string | null
@@ -369,6 +387,7 @@ export type Database = {
           source: string | null
           summary: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           evidence_type: string
@@ -420,6 +439,7 @@ export type Database = {
           status: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           attribution_intact?: string | null
           automations_firing?: string | null
@@ -486,6 +506,7 @@ export type Database = {
           staff_phone_number: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           client_id: string
@@ -525,6 +546,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string

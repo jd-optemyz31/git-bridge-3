@@ -44,18 +44,6 @@ export const Route = createFileRoute("/_authenticated/clients")({
   component: ClientsPage,
 });
 
-const TIMEZONES =
-  typeof Intl !== "undefined" && "supportedValuesOf" in Intl
-    ? ((Intl as any).supportedValuesOf("timeZone") as string[])
-    : [
-        "America/New_York",
-        "America/Chicago",
-        "America/Denver",
-        "America/Los_Angeles",
-        "Europe/London",
-        "UTC",
-      ];
-
 function ClientsPage() {
   const queryClient = useQueryClient();
   const listFn = useServerFn(listClients);
@@ -137,7 +125,6 @@ function ClientsPage() {
                 <TableRow>
                   <TableHead>Client</TableHead>
                   <TableHead>Location ID</TableHead>
-                  <TableHead>Timezone</TableHead>
                   <TableHead>Connection</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
@@ -149,7 +136,6 @@ function ClientsPage() {
                     <TableCell className="font-mono text-xs text-muted-foreground">
                       {c.ghl_location_id}
                     </TableCell>
-                    <TableCell className="text-sm">{c.timezone}</TableCell>
                     <TableCell>
                       {c.has_token ? (
                         <Badge className="bg-success/15 text-success hover:bg-success/15">
@@ -222,14 +208,6 @@ type FormValues = {
   name: string;
   ghl_location_id: string;
   ghl_private_integration_token?: string;
-  clickup_task_id?: string;
-  timezone: string;
-  form_lead_tag: string;
-  active_pipeline_name?: string;
-  active_pipeline_id?: string;
-  reply_stage_name?: string;
-  reply_stage_id?: string;
-  reply_stage_window_hours: number;
 };
 
 function ClientFormDialog({
@@ -248,15 +226,8 @@ function ClientFormDialog({
     name: client?.name ?? "",
     ghl_location_id: client?.ghl_location_id ?? "",
     ghl_private_integration_token: "",
-    clickup_task_id: client?.clickup_task_id ?? "",
-    timezone: client?.timezone ?? "America/New_York",
-    form_lead_tag: client?.form_lead_tag ?? "form lead",
-    active_pipeline_name: client?.active_pipeline_name ?? "",
-    active_pipeline_id: client?.active_pipeline_id ?? "",
-    reply_stage_name: client?.reply_stage_name ?? "",
-    reply_stage_id: client?.reply_stage_id ?? "",
-    reply_stage_window_hours: client?.reply_stage_window_hours ?? 1,
   });
+  const hasSavedToken = !!client?.has_token;
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -279,9 +250,7 @@ function ClientFormDialog({
         <DialogHeader>
           <DialogTitle>{client ? "Edit client" : "Add client"}</DialogTitle>
           <DialogDescription>
-            {client
-              ? "Leave the token field blank to keep the saved token."
-              : "Enter the client's HighLevel connection details."}
+            The location ID and private integration token are all the analyzer needs.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
@@ -295,7 +264,7 @@ function ClientFormDialog({
             />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="loc">HighLevel location ID</Label>
+            <Label htmlFor="loc">Location ID</Label>
             <Input
               id="loc"
               required
@@ -305,107 +274,24 @@ function ClientFormDialog({
           </div>
           <div className="space-y-2">
             <Label htmlFor="pit">
-              HighLevel Private Integration Token
-              {client && (
-                <span className="ml-1 text-xs text-muted-foreground">(optional on edit)</span>
-              )}
+              Private Integration Token <span className="text-destructive">*</span>
             </Label>
             <Input
               id="pit"
               type="password"
-              required={!client}
+              required={!hasSavedToken}
+              placeholder={
+                hasSavedToken
+                  ? `Saved: ${client?.token_preview ?? "token on file"} — paste a new one to replace`
+                  : "pit-…"
+              }
               value={form.ghl_private_integration_token}
               onChange={(e) => setForm({ ...form, ghl_private_integration_token: e.target.value })}
             />
             <p className="text-xs text-muted-foreground">
-              Use a read-only HighLevel Private Integration Token.
+              Required. Needs read scopes for contacts, conversations and messages, plus View
+              Workflows and View Workflow Logs.
             </p>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="tz">Timezone</Label>
-              <select
-                id="tz"
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-                value={form.timezone}
-                onChange={(e) => setForm({ ...form, timezone: e.target.value })}
-              >
-                {TIMEZONES.map((tz) => (
-                  <option key={tz} value={tz}>
-                    {tz}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="clickup">ClickUp task ID</Label>
-              <Input
-                id="clickup"
-                value={form.clickup_task_id}
-                onChange={(e) => setForm({ ...form, clickup_task_id: e.target.value })}
-              />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="flt">Form lead tag</Label>
-              <Input
-                id="flt"
-                value={form.form_lead_tag}
-                onChange={(e) => setForm({ ...form, form_lead_tag: e.target.value })}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="window">Reply window (hours)</Label>
-              <Input
-                id="window"
-                type="number"
-                min={0}
-                value={form.reply_stage_window_hours}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    reply_stage_window_hours: Number(e.target.value),
-                  })
-                }
-              />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="apn">Active pipeline name</Label>
-              <Input
-                id="apn"
-                value={form.active_pipeline_name}
-                onChange={(e) => setForm({ ...form, active_pipeline_name: e.target.value })}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="apid">Active pipeline ID</Label>
-              <Input
-                id="apid"
-                value={form.active_pipeline_id}
-                onChange={(e) => setForm({ ...form, active_pipeline_id: e.target.value })}
-              />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="rsn">First-reply stage name</Label>
-              <Input
-                id="rsn"
-                value={form.reply_stage_name}
-                onChange={(e) => setForm({ ...form, reply_stage_name: e.target.value })}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="rsid">First-reply stage ID</Label>
-              <Input
-                id="rsid"
-                value={form.reply_stage_id}
-                onChange={(e) => setForm({ ...form, reply_stage_id: e.target.value })}
-              />
-            </div>
           </div>
           <DialogFooter>
             <DialogClose asChild>

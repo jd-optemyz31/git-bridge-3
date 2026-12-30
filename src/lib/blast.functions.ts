@@ -7,7 +7,17 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { decryptToken } from "./blast-helpers.server";
 import { readAiConfig } from "./blast-ai.server";
 import {
-  generateLiveBlastAnalysis,
+  advanceBlastJob,
+  appendLogs,
+  buildAnalysis,
+  describeApiError,
+  initialJobState,
+  jobPercent,
+  jobRowToView,
+  type BlastJobState,
+  type BlastLogEntry,
+} from "./blast-job.server";
+import {
   persistBlastAnalysis,
   writeAuditLog,
   type BlastAnalysis,
@@ -15,6 +25,7 @@ import {
 } from "./blast-core.server";
 
 export type { BlastAnalysis, BlastReply } from "./blast-core.server";
+export type { BlastJobView, BlastLogEntry } from "./blast-job.server";
 
 // ---------------------------------------------------------------------------
 // List ALL saved analyses across clients (for the Reports area)
@@ -138,6 +149,7 @@ const getSchema = z.object({ id: z.string().uuid() });
 
 export type BlastAnalysisDetail = BlastAnalysisSummary & {
   clientName: string | null;
+  workflowName: string | null;
   broadcastSize: number;
   scheduledCount: number;
   replies: BlastReply[];
@@ -190,6 +202,7 @@ export const getBlastAnalysis = createServerFn({ method: "GET" })
       id: row.id,
       clientId: row.client_id,
       clientName,
+      workflowName: row.workflow_name_or_id ?? null,
       broadcastSize: (row as any).broadcast_size ?? 0,
       scheduledCount: (row as any).scheduled_count ?? 0,
       dateStart: row.date_start,
@@ -212,92 +225,219 @@ export const getBlastAnalysis = createServerFn({ method: "GET" })
   });
 
 // ---------------------------------------------------------------------------
-// Run a live blast analysis (sync, returns the full analysis)
+// Chunked blast jobs: start → step (repeat) → done
 // ---------------------------------------------------------------------------
 
-const runSchema = z.object({
+const startSchema = z.object({
   clientId: z.string().uuid(),
-  dateStart: z.string().min(1),
-  dateEnd: z.string().min(1),
-  replyTag: z.string().min(1),
-  messagePhrase: z.string().min(1),
-  workflowName: z.string().optional(),
+  dateStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  dateEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  workflowName: z.string().trim().min(1, "Workflow name is required").max(200),
+  messagePhrase: z.string().trim().min(3, "Blast message phrase is required").max(500),
 });
 
 export type RunBlastResult = {
   analysis: BlastAnalysis;
 };
 
-export const runBlastAnalysis = createServerFn({ method: "POST" })
+export const startBlastJob = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((data) => runSchema.parse(data))
+  .validator((data) => startSchema.parse(data))
   .handler(async ({ data, context }) => {
-    // Load the client (RLS-scoped to the signed-in user).
+    if (data.dateStart > data.dateEnd) throw new Error("Start date must be before end date.");
     const { data: clientRow, error: clientErr } = await context.supabase
       .from("clients")
-      .select("*")
+      .select("id, name, ghl_private_integration_token_encrypted")
       .eq("id", data.clientId)
       .single();
     if (clientErr || !clientRow) throw new Error("Client not found or no access.");
-    if (!clientRow.ghl_private_integration_token_encrypted) {
-      throw new Error(
-        "This client has no connected HighLevel token. Connect one on the Clients page first.",
-      );
-    }
-
-    const token = decryptToken(clientRow.ghl_private_integration_token_encrypted);
-    if (!token) throw new Error("HighLevel token could not be decrypted. Reconnect the client.");
+    if (!clientRow.ghl_private_integration_token_encrypted)
+      throw new Error("This client has no private integration token. Add one on the Clients page.");
 
     const aiConfig = readAiConfig();
+    const logs: BlastLogEntry[] = [
+      {
+        at: new Date().toISOString(),
+        level: "info",
+        message: `Run started for ${clientRow.name}: workflow "${data.workflowName}", ${data.dateStart} → ${data.dateEnd}, phrase "${data.messagePhrase}".`,
+      },
+      {
+        at: new Date().toISOString(),
+        level: aiConfig.apiKey ? "info" : "warn",
+        message: aiConfig.apiKey
+          ? `AI classification: ${aiConfig.provider} · ${aiConfig.model}.`
+          : "No AI key configured — replies will be classified with rules only.",
+      },
+    ];
+    const { data: job, error } = await context.supabase
+      .from("blast_jobs")
+      .insert({
+        client_id: data.clientId,
+        user_id: context.userId,
+        status: "running",
+        phase: "workflow",
+        phase_label: "Finding workflow",
+        percent: 1,
+        reply_tag: "",
+        message_phrase: data.messagePhrase,
+        workflow_name: data.workflowName,
+        date_start: data.dateStart,
+        date_end: data.dateEnd,
+        state: initialJobState() as any,
+        logs: logs as any,
+      })
+      .select("id")
+      .single();
+    if (error || !job) throw new Error(error?.message || "Could not create the run.");
+    return { jobId: job.id as string };
+  });
+
+const stepSchema = z.object({ jobId: z.string().uuid() });
+
+export const stepBlastJob = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data) => stepSchema.parse(data))
+  .handler(async ({ data, context }) => {
+    const { data: job, error } = await context.supabase
+      .from("blast_jobs")
+      .select("*, clients(id, name, ghl_location_id, ghl_private_integration_token_encrypted)")
+      .eq("id", data.jobId)
+      .single();
+    if (error || !job) throw new Error("Run not found.");
+    const row = job as any;
+    if (row.status !== "running") return jobRowToView(row);
+
+    const clientRow = row.clients;
+    const existingLogs: BlastLogEntry[] = Array.isArray(row.logs) ? row.logs : [];
+    const state: BlastJobState = row.state || initialJobState();
+    const input = {
+      dateStart: row.date_start,
+      dateEnd: row.date_end,
+      workflowName: row.workflow_name || "",
+      messagePhrase: row.message_phrase || "",
+    };
+
+    const fail = async (message: string) => {
+      const logs = appendLogs(existingLogs, [
+        { at: new Date().toISOString(), level: "error", message: `Run stopped: ${message}` },
+      ]);
+      const { data: updated } = await context.supabase
+        .from("blast_jobs")
+        .update({ status: "failed", error: message, logs: logs as any, phase_label: "Failed" })
+        .eq("id", data.jobId)
+        .select("*, clients(name)")
+        .single();
+      return jobRowToView(updated ?? { ...row, status: "failed", error: message, logs });
+    };
+
+    const token = decryptToken(clientRow?.ghl_private_integration_token_encrypted);
+    if (!token)
+      return fail(
+        "The client's private integration token is missing or unreadable. Re-enter it on the Clients page.",
+      );
+
     const client = {
       id: clientRow.id,
       name: clientRow.name,
       locationId: clientRow.ghl_location_id,
       tokenCiphertext: clientRow.ghl_private_integration_token_encrypted,
     };
+    const aiConfig = readAiConfig();
 
-    const analysis = await generateLiveBlastAnalysis({
-      client,
-      token,
-      dateStart: data.dateStart,
-      dateEnd: data.dateEnd,
-      replyTag: data.replyTag,
-      workflowName: data.workflowName ?? "",
-      messagePhrase: data.messagePhrase,
-      aiConfig,
-    });
-
-    await persistBlastAnalysis(context.supabase, analysis, context.userId);
-
-    // Record a completed job row for history/audit (best-effort).
     try {
-      await context.supabase.from("blast_jobs").insert({
-        client_id: client.id,
-        user_id: context.userId,
-        status: "done",
-        phase: "done",
-        phase_label: "Complete",
-        percent: 100,
-        reply_tag: data.replyTag,
-        message_phrase: data.messagePhrase,
-        date_start: data.dateStart,
-        date_end: data.dateEnd,
-        blast_analysis_id: analysis.id,
+      if (state.stage === "finalize") {
+        const analysis = buildAnalysis(client, input, state, aiConfig);
+        await persistBlastAnalysis(context.supabase, analysis, context.userId);
+        await writeAuditLog(context.supabase, {
+          userId: context.userId,
+          clientId: client.id,
+          action: "blast.generate",
+          targetType: "blast_analysis",
+          targetId: analysis.id,
+          message: "Live blast analysis completed.",
+        });
+        state.stage = "done";
+        const logs = appendLogs(existingLogs, [
+          {
+            at: new Date().toISOString(),
+            level: "info",
+            message: `Report saved: ${analysis.totalRepliedContacts} reply/replies classified out of ${analysis.taggedContactCount} workflow contact(s).`,
+          },
+        ]);
+        const { data: updated } = await context.supabase
+          .from("blast_jobs")
+          .update({
+            status: "done",
+            phase: "done",
+            phase_label: "Complete",
+            percent: 100,
+            blast_analysis_id: analysis.id,
+            workflow_id: state.workflowId,
+            state: { ...state, replies: [] } as any,
+            logs: logs as any,
+          })
+          .eq("id", data.jobId)
+          .select("*, clients(name)")
+          .single();
+        return jobRowToView(updated ?? row);
+      }
+
+      const { state: next, logs: added } = await advanceBlastJob({
+        client,
+        token,
+        input,
+        aiConfig,
+        state,
       });
-    } catch {
-      // job persistence is best-effort
+      const { percent, label } = jobPercent(next);
+      const logs = appendLogs(existingLogs, added);
+      const { data: updated, error: upErr } = await context.supabase
+        .from("blast_jobs")
+        .update({
+          phase: next.stage,
+          phase_label: label,
+          percent,
+          workflow_id: next.workflowId || null,
+          state: next as any,
+          logs: logs as any,
+        })
+        .eq("id", data.jobId)
+        .select("*, clients(name)")
+        .single();
+      if (upErr) throw new Error(`Could not save progress: ${upErr.message}`);
+      return jobRowToView(updated);
+    } catch (e: any) {
+      return fail(describeApiError(e));
     }
+  });
 
-    await writeAuditLog(context.supabase, {
-      userId: context.userId,
-      clientId: client.id,
-      action: "blast.generate",
-      targetType: "blast_analysis",
-      targetId: analysis.id,
-      message: "Live blast analysis completed.",
-    });
+export const listBlastJobs = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { data, error } = await context.supabase
+      .from("blast_jobs")
+      .select(
+        "id, client_id, status, percent, phase_label, error, workflow_name, message_phrase, date_start, date_end, logs, blast_analysis_id, created_at, clients(name)",
+      )
+      .order("created_at", { ascending: false })
+      .limit(15);
+    if (error) throw new Error(error.message);
+    return (data ?? []).map(jobRowToView);
+  });
 
-    return { analysis } satisfies RunBlastResult;
+const cancelSchema = z.object({ jobId: z.string().uuid() });
+
+export const cancelBlastJob = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data) => cancelSchema.parse(data))
+  .handler(async ({ data, context }) => {
+    const { error } = await context.supabase
+      .from("blast_jobs")
+      .update({ status: "cancelled", phase_label: "Cancelled", error: "Cancelled by user." })
+      .eq("id", data.jobId)
+      .eq("status", "running");
+    if (error) throw new Error(error.message);
+    return { ok: true };
   });
 
 // ---------------------------------------------------------------------------

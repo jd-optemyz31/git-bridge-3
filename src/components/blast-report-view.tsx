@@ -18,6 +18,7 @@ export type BlastReportViewData = {
   dateStart: string;
   dateEnd: string;
   replyTag: string;
+  workflowName?: string | null;
   messagePhrase: string;
   analysisMethod: string | null;
   summary: string | null;
@@ -58,7 +59,11 @@ export function BlastReportView({ report }: { report: BlastReportViewData }) {
       value: report.broadcastSize || report.taggedContactCount,
       tone: "text-foreground",
     },
-    { label: "Tagged contacts", value: report.taggedContactCount, tone: "text-foreground" },
+    {
+      label: report.replyTag ? "Tagged contacts" : "Workflow contacts",
+      value: report.taggedContactCount,
+      tone: "text-foreground",
+    },
     { label: "Replied", value: report.totalRepliedContacts, tone: "text-foreground" },
     { label: "Positive", value: report.positiveCount, tone: "text-emerald-600" },
     { label: "Scheduled service", value: report.scheduledCount, tone: "text-primary" },
@@ -120,10 +125,18 @@ export function BlastReportView({ report }: { report: BlastReportViewData }) {
             ))}
           </div>
           <div className="space-y-1 text-sm">
-            <div>
-              <span className="text-muted-foreground">Reply tag: </span>
-              <span className="font-medium">{report.replyTag}</span>
-            </div>
+            {report.workflowName && (
+              <div>
+                <span className="text-muted-foreground">Workflow: </span>
+                <span className="font-medium">{report.workflowName}</span>
+              </div>
+            )}
+            {report.replyTag && (
+              <div>
+                <span className="text-muted-foreground">Reply tag: </span>
+                <span className="font-medium">{report.replyTag}</span>
+              </div>
+            )}
             <div>
               <span className="text-muted-foreground">Blast phrase: </span>
               <span className="font-medium">{report.messagePhrase}</span>
@@ -151,12 +164,14 @@ export function BlastReportView({ report }: { report: BlastReportViewData }) {
               <strong className="text-foreground">
                 Broadcast size ({report.broadcastSize || report.taggedContactCount}):
               </strong>{" "}
-              total people the blast was sent to — tagged contacts plus other outbound messages
-              containing the blast phrase.
+              {report.replyTag
+                ? "total people the blast was sent to — tagged contacts plus other outbound messages containing the blast phrase."
+                : "total contacts who went through the blast workflow in the selected dates."}
             </li>
             <li>
               <strong className="text-foreground">
-                Replied ({report.totalRepliedContacts}, {replyRate}% of tagged):
+                Replied ({report.totalRepliedContacts}, {replyRate}% of{" "}
+                {report.replyTag ? "tagged" : "workflow contacts"}):
               </strong>{" "}
               contacts who texted back after the blast.
             </li>

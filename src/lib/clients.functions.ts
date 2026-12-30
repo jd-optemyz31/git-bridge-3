@@ -56,17 +56,9 @@ export const listClients = createServerFn({ method: "GET" })
 
 const clientInputSchema = z.object({
   id: z.string().uuid().optional(),
-  name: z.string().min(1, "Client name is required"),
-  ghl_location_id: z.string().min(1, "HighLevel location ID is required"),
-  ghl_private_integration_token: z.string().optional(),
-  clickup_task_id: z.string().optional(),
-  timezone: z.string().min(1),
-  form_lead_tag: z.string().min(1).default("form lead"),
-  active_pipeline_name: z.string().optional(),
-  active_pipeline_id: z.string().optional(),
-  reply_stage_name: z.string().optional(),
-  reply_stage_id: z.string().optional(),
-  reply_stage_window_hours: z.number().int().min(0).default(1),
+  name: z.string().trim().min(1, "Client name is required").max(200),
+  ghl_location_id: z.string().trim().min(1, "Location ID is required").max(100),
+  ghl_private_integration_token: z.string().trim().max(500).optional(),
 });
 
 export const upsertClient = createServerFn({ method: "POST" })
@@ -80,18 +72,19 @@ export const upsertClient = createServerFn({ method: "POST" })
     const common = {
       name: data.name,
       ghl_location_id: data.ghl_location_id,
-      clickup_task_id: data.clickup_task_id || null,
-      timezone: data.timezone,
-      form_lead_tag: data.form_lead_tag,
-      active_pipeline_name: data.active_pipeline_name || null,
-      active_pipeline_id: data.active_pipeline_id || null,
-      reply_stage_name: data.reply_stage_name || null,
-      reply_stage_id: data.reply_stage_id || null,
-      reply_stage_window_hours: data.reply_stage_window_hours,
-      created_by_user_id: context.userId,
     };
 
     if (data.id) {
+      if (!token) {
+        // A token is required: only allow keeping it if one is already saved.
+        const { data: existing } = await context.supabase
+          .from("clients")
+          .select("ghl_private_integration_token_encrypted")
+          .eq("id", data.id)
+          .single();
+        if (!existing?.ghl_private_integration_token_encrypted)
+          throw new Error("Private integration token is required.");
+      }
       const update = {
         ...common,
         ...(token
@@ -112,9 +105,12 @@ export const upsertClient = createServerFn({ method: "POST" })
       return rowToClient(updated);
     }
 
-    if (!token) throw new Error("HighLevel PIT token is required when adding a new client");
+    if (!token) throw new Error("Private integration token is required.");
     const insert = {
       ...common,
+      timezone: "America/New_York",
+      form_lead_tag: "form lead",
+      created_by_user_id: context.userId,
       ghl_private_integration_token_encrypted: token,
       ghl_private_integration_token_preview: preview,
       status: "connected" as const,

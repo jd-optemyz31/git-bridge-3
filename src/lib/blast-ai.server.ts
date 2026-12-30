@@ -386,7 +386,7 @@ async function requestAiClassification(
         method: "POST",
         headers,
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(45000),
+        signal: AbortSignal.timeout(25000),
       });
       if (!response.ok) {
         const errorText = await response.text();
