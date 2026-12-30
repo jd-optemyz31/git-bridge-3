@@ -9,6 +9,7 @@ import {
   stepBlastJob,
   listBlastJobs,
   cancelBlastJob,
+  resumeBlastJob,
   getBlastAnalysis,
   type BlastJobView,
   type BlastLogEntry,
@@ -49,6 +50,7 @@ function BlastAnalyzerPage() {
   const stepFn = useServerFn(stepBlastJob);
   const listJobsFn = useServerFn(listBlastJobs);
   const cancelFn = useServerFn(cancelBlastJob);
+  const resumeFn = useServerFn(resumeBlastJob);
   const getAnalysisFn = useServerFn(getBlastAnalysis);
 
   const { data: clients, isLoading } = useQuery({ queryKey: ["clients"], queryFn: listFn });
@@ -99,6 +101,12 @@ function BlastAnalyzerPage() {
           else if (next.status === "failed") toast.error("Run stopped — see the run log for why.");
           break;
         }
+        if (next.waitMs) {
+          const until = Date.now() + next.waitMs;
+          while (!stopRef.current && Date.now() < until) {
+            await new Promise((r) => setTimeout(r, 500));
+          }
+        }
       }
     } finally {
       setRunning(false);
@@ -147,6 +155,16 @@ function BlastAnalyzerPage() {
       await cancelFn({ data: { jobId: job.id } }).catch(() => {});
       setJob({ ...job, status: "cancelled", phaseLabel: "Cancelled" });
       queryClient.invalidateQueries({ queryKey: ["blast-jobs"] });
+    }
+  }
+
+  async function handleResume(j: BlastJobView) {
+    try {
+      if (j.status === "failed") await resumeFn({ data: { jobId: j.id } });
+      setJob({ ...j, status: "running", error: null, phaseLabel: "Resuming" });
+      void drive(j.id);
+    } catch (e) {
+      toast.error((e as Error).message);
     }
   }
 
@@ -294,6 +312,11 @@ function BlastAnalyzerPage() {
                 {job.error}
               </p>
             )}
+            {job.status === "failed" && !running && (
+              <Button size="sm" variant="outline" onClick={() => handleResume(job)}>
+                <Play className="mr-1 h-3.5 w-3.5" /> Resume from where it stopped
+              </Button>
+            )}
             <RunLog logs={job.logs} />
           </CardContent>
         </Card>
@@ -354,15 +377,7 @@ function BlastAnalyzerPage() {
             <p className="text-sm text-muted-foreground">No runs yet.</p>
           )}
           {(jobs ?? []).map((j) => (
-            <JobRow
-              key={j.id}
-              job={j}
-              disabled={running}
-              onResume={() => {
-                setJob(j);
-                void drive(j.id);
-              }}
-            />
+            <JobRow key={j.id} job={j} disabled={running} onResume={() => handleResume(j)} />
           ))}
         </CardContent>
       </Card>
@@ -440,7 +455,7 @@ function JobRow({
           {new Date(job.createdAt).toLocaleString()}
         </span>
         <StatusBadge status={job.status} />
-        {job.status === "running" && (
+        {(job.status === "running" || job.status === "failed") && (
           <Button size="sm" variant="outline" disabled={disabled} onClick={onResume}>
             <Play className="mr-1 h-3.5 w-3.5" /> Resume
           </Button>

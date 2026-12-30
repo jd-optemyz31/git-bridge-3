@@ -85,7 +85,20 @@ export async function highLevelRequest(
   };
   if (opts.body) init.body = JSON.stringify(opts.body);
 
-  const response = await fetch(url, init);
+  // Retry rate-limit / transient errors with backoff (honors Retry-After).
+  const retryable = new Set([429, 502, 503, 504]);
+  let response: Response;
+  for (let attempt = 0; ; attempt += 1) {
+    response = await fetch(url, init);
+    if (!retryable.has(response.status) || attempt >= 3) break;
+    const retryAfter = Number(response.headers.get("retry-after"));
+    const wait =
+      Number.isFinite(retryAfter) && retryAfter > 0
+        ? Math.min(retryAfter * 1000, 10_000)
+        : 1000 * 2 ** attempt;
+    await response.text().catch(() => "");
+    await new Promise((r) => setTimeout(r, wait));
+  }
 
   const raw = await response.text();
   const payload = raw ? parseJsonMaybe(raw) : {};

@@ -275,7 +275,17 @@ async function collectEnrollments(
       }
       return;
     }
-    const payload = await fetchWorkflowLogPage(client, token, state, window);
+    let payload: any;
+    try {
+      payload = await fetchWorkflowLogPage(client, token, state, window);
+    } catch (e: any) {
+      // Keep the pages already collected in this step; the next step retries.
+      if (Number(e?.status) === 429 && i > 0) {
+        log("warn", "CRM rate limit hit — saving progress and pausing before the next page.");
+        return;
+      }
+      throw e;
+    }
     const logs: any[] = Array.isArray(payload?.logs) ? payload.logs : [];
     let added = 0;
     for (const entry of logs) {
@@ -408,7 +418,9 @@ async function analyzeContact(
         state.stats.missingTag = (state.stats.missingTag || 0) + 1;
         return notAnalyzed("Missing tag", `This contact does not have the "${replyTag}" tag.`);
       }
-    } catch (e) {
+    } catch (e: any) {
+      // Rate limit: abort the batch so it is retried instead of skipping the contact.
+      if (Number(e?.status) === 429) throw e;
       state.stats.fetchErrors++;
       const msg = describeApiError(e);
       log("error", `${contact.name || contact.id}: could not load contact tags — ${msg}`);
@@ -419,7 +431,8 @@ async function analyzeContact(
   let fetched;
   try {
     fetched = await fetchContactMessages(client, token, contact.id, dateStartMs);
-  } catch (e) {
+  } catch (e: any) {
+    if (Number(e?.status) === 429) throw e;
     state.stats.fetchErrors++;
     const msg = describeApiError(e);
     log("error", `${contact.name || contact.id}: could not load conversation — ${msg}`);
@@ -518,7 +531,7 @@ async function analyzeContactsBatch(
     state.stage = "finalize";
     return;
   }
-  const results = await mapWithConcurrency(batch, 3, (c) =>
+  const results = await mapWithConcurrency(batch, 2, (c) =>
     analyzeContact(client, token, c, input, aiConfig, state, log),
   );
   state.replies.push(...results);
@@ -657,6 +670,8 @@ export type BlastJobView = {
   logs: BlastLogEntry[];
   analysisId: string | null;
   createdAt: string;
+  /** Set when the server asks the browser to pause before the next step (rate limit). */
+  waitMs?: number;
 };
 
 export function jobRowToView(r: any): BlastJobView {

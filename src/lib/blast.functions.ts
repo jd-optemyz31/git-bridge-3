@@ -409,6 +409,23 @@ export const stepBlastJob = createServerFn({ method: "POST" })
       if (upErr) throw new Error(`Could not save progress: ${upErr.message}`);
       return jobRowToView(updated);
     } catch (e: any) {
+      if (Number(e?.status) === 429) {
+        // Rate limited: keep the run alive, save nothing but a log line, pause and retry.
+        const logs = appendLogs(existingLogs, [
+          {
+            at: new Date().toISOString(),
+            level: "warn",
+            message: "CRM rate limit reached — pausing 20 seconds, then continuing automatically.",
+          },
+        ]);
+        const { data: updated } = await context.supabase
+          .from("blast_jobs")
+          .update({ logs: logs as any, phase_label: "Paused for rate limit — resuming shortly" })
+          .eq("id", data.jobId)
+          .select("*, clients(name)")
+          .single();
+        return { ...jobRowToView(updated ?? { ...row, logs }), waitMs: 20_000 };
+      }
       return fail(describeApiError(e));
     }
   });
@@ -438,6 +455,20 @@ export const cancelBlastJob = createServerFn({ method: "POST" })
       .update({ status: "cancelled", phase_label: "Cancelled", error: "Cancelled by user." })
       .eq("id", data.jobId)
       .eq("status", "running");
+    if (error) throw new Error(error.message);
+    return { ok: true };
+  });
+
+// Re-open a failed run so it continues from its last saved step.
+export const resumeBlastJob = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data) => cancelSchema.parse(data))
+  .handler(async ({ data, context }) => {
+    const { error } = await context.supabase
+      .from("blast_jobs")
+      .update({ status: "running", error: null, phase_label: "Resuming" })
+      .eq("id", data.jobId)
+      .in("status", ["failed", "running"]);
     if (error) throw new Error(error.message);
     return { ok: true };
   });
