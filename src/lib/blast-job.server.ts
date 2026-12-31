@@ -283,12 +283,15 @@ async function analyzeContactsBatch(
   log: JobLog,
   store: BlastJobStore,
 ) {
-  // In bulk-tag mode, untagged contacts are skipped instantly (no CRM call)
-  // and don't count toward the per-step batch size.
-  const tagSet = state.tagMode === "search" ? new Set(state.taggedIds || []) : null;
+  // New runs narrow `contacts` to tagged contacts up front (enrolledCount set).
+  // Older runs in bulk-tag mode still skip untagged contacts here (no CRM call).
+  const tagSet =
+    state.tagMode === "search" && state.enrolledCount === undefined
+      ? new Set(state.taggedIds || [])
+      : null;
   const bulk = state.exportMode === "export";
   // With bulk-exported messages only AI calls remain, so bigger batches are safe.
-  const perStep = bulk ? 10 : CONTACTS_PER_STEP;
+  const perStep = bulk ? 10 : state.tagMode === "search" ? 10 : CONTACTS_PER_STEP;
   const batch: { id: string; name: string }[] = [];
   let idx = state.contactIndex;
   let skipped = 0;
@@ -300,7 +303,8 @@ async function analyzeContactsBatch(
     }
     batch.push(c);
   }
-  const searchInput = tagSet ? { ...input, replyTag: "" } : input;
+  // Tag already verified in bulk → don't re-check each contact's tags.
+  const searchInput = state.tagMode === "search" ? { ...input, replyTag: "" } : input;
   let preloaded: Record<string, SlimMessage[]> | null = null;
   if (bulk && batch.length) {
     preloaded = await store.loadMessages(batch.map((c) => c.id));
@@ -311,7 +315,7 @@ async function analyzeContactsBatch(
     }
   }
   const results = batch.length
-    ? await mapWithConcurrency(batch, bulk ? 5 : 2, (c) =>
+    ? await mapWithConcurrency(batch, bulk ? 5 : 3, (c) =>
         analyzeContact(client, token, c, searchInput, aiConfig, state, log, preloaded),
       )
     : [];
@@ -347,7 +351,12 @@ export function buildAnalysis(
     [aiCount ? "AI" : "", ruleCount ? (aiConfig.apiKey ? "rules fallback" : "rules") : ""]
       .filter(Boolean)
       .join(" + ") || "No classifications";
-  const total = state.contacts.length;
+  // Broadcast size = unique contacts enrolled in the blast workflow (from its logs).
+  const total = state.enrolledCount ?? state.contacts.length;
+  const taggedCount =
+    state.enrolledCount !== undefined
+      ? state.contacts.length
+      : total - (state.stats.missingTag || 0) - (state.stats.fetchErrors || 0);
   return {
     id: crypto.randomUUID(),
     clientId: client.id,
@@ -372,14 +381,14 @@ export function buildAnalysis(
     optOutCount: counts["Opt-out"] || 0,
     needsReviewCount: counts["Needs review"] || 0,
     summary: [
-      `${total} contact(s) went through the "${state.workflowName}" workflow in the selected dates.`,
+      `${total} contact(s) received the blast (enrolled in the "${state.workflowName}" workflow in the selected dates).`,
       input.replyTag
-        ? `${total - (state.stats.missingTag || 0) - (state.stats.fetchErrors || 0)} of them have the "${input.replyTag}" tag; ${state.stats.missingTag || 0} without the tag were skipped.`
+        ? `${taggedCount} of them have the "${input.replyTag}" tag and were checked; the other ${Math.max(0, total - taggedCount)} were not loaded.`
         : "",
-      `${matched} had the blast message (matched by phrase${state.stats.automatedSourceMatches ? ", sent by automation" : ""}) in their conversation.`,
+      `${matched} tagged contact(s) had the blast message (matched by phrase${state.stats.automatedSourceMatches ? ", sent by automation" : ""}) in their conversation.`,
       `${analyzed.length} replied after that blast and were classified.`,
-      `${state.stats.matchedNoReply} received the blast but did not reply.`,
-      `${state.stats.noBlastMatch} had no message containing the blast phrase.`,
+      `${state.stats.matchedNoReply} tagged contact(s) had the blast but no reply after it.`,
+      `${state.stats.noBlastMatch} tagged contact(s) had no message containing the blast phrase.`,
       state.stats.noConversation ? `${state.stats.noConversation} had no conversation at all.` : "",
       state.stats.fetchErrors
         ? `${state.stats.fetchErrors} could not be loaded (see run log).`
@@ -421,10 +430,9 @@ export async function advanceBlastJob(opts: {
     await exportConversationMessages(client, token, input, state, log, store);
   else if (state.stage === "conversations")
     await analyzeContactsBatch(client, token, input, aiConfig, state, log, store);
-  // Bulk-load messages before analyzing (runs that started before this existed
-  // and are already mid-analysis keep their per-contact mode).
-  if (state.stage === "conversations" && !state.exportMode && state.contactIndex === 0)
-    state.stage = "export";
-  else if (state.stage === "conversations" && !state.exportMode) state.exportMode = "per-contact";
+  // Only tagged contacts are analyzed, so load each of their conversations
+  // directly instead of scanning every message in the account. (Older runs
+  // already mid bulk-export keep going in that mode.)
+  if (state.stage === "conversations" && !state.exportMode) state.exportMode = "per-contact";
   return { state, logs };
 }

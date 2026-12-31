@@ -236,7 +236,7 @@ const startSchema = z.object({
   dateEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   workflowName: z.string().trim().min(1, "Workflow name is required").max(200),
   messagePhrase: z.string().trim().min(3, "Blast message phrase is required").max(500),
-  replyTag: z.string().trim().max(200).optional().default(""),
+  replyTag: z.string().trim().min(1, "Reply tag is required").max(200),
 });
 
 export type RunBlastResult = {

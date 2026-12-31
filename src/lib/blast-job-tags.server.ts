@@ -97,6 +97,8 @@ export async function collectTaggedContacts(
         fallback(`More than ${MAX_TAG_PAGES * 100} contacts have this tag.`);
         return;
       }
+      // Broadcast size = everyone enrolled; from here on only tagged contacts are worked on.
+      state.enrolledCount = state.contacts.length;
       if (!ids.size) {
         log(
           "warn",
@@ -104,15 +106,17 @@ export async function collectTaggedContacts(
         );
         state.tagMode = "search";
         state.taggedIds = [];
+        state.contacts = [];
         state.stage = "conversations";
         return;
       }
-      const inWorkflow = state.contacts.filter((c) => ids.has(c.id)).length;
+      state.contacts = state.contacts.filter((c) => ids.has(c.id));
       log(
         "info",
-        `${ids.size} contact(s) in the account have the "${tag}" tag; ${inWorkflow} of them went through the workflow and will be analyzed.`,
+        `${ids.size} contact(s) in the account have the "${tag}" tag; ${state.contacts.length} of them went through the workflow and will be analyzed.`,
       );
       state.tagMode = "search";
+      state.taggedIds = [];
       state.stage = "conversations";
       return;
     }

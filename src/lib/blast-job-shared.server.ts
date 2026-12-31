@@ -13,6 +13,9 @@ export type BlastJobState = {
   cursor: { referenceId: string; referenceCreatedAt: string } | null;
   logsVersion: string;
   contacts: { id: string; name: string }[];
+  /** Unique contacts enrolled in the workflow (broadcast size), kept after
+   *  `contacts` is narrowed down to tagged contacts only. */
+  enrolledCount?: number;
   contactIndex: number;
   replies: BlastReply[];
   /** "search": tagged IDs pre-loaded in bulk; "per-contact": check each contact. */

@@ -185,6 +185,7 @@ function BlastAnalyzerPage() {
     !!end &&
     !!workflowName.trim() &&
     phrase.trim().length >= 3 &&
+    !!replyTag.trim() &&
     !running;
 
   return (
@@ -258,15 +259,16 @@ function BlastAnalyzerPage() {
                   <Input id="be" type="date" value={end} onChange={(e) => setEnd(e.target.value)} />
                 </div>
                 <div className="space-y-2 sm:col-span-2">
-                  <Label htmlFor="rt">Reply tag (optional)</Label>
+                  <Label htmlFor="rt">Reply tag (required)</Label>
                   <Input
                     id="rt"
-                    placeholder="e.g. form lead — leave blank to analyze everyone"
+                    placeholder="e.g. Replied to Blast"
                     value={replyTag}
                     onChange={(e) => setReplyTag(e.target.value)}
                   />
                   <p className="text-xs text-muted-foreground">
-                    If set, only workflow contacts who also have this tag are analyzed.
+                    Broadcast size comes from the workflow's enrollment logs. Only workflow contacts
+                    with this tag have their conversations loaded and analyzed.
                   </p>
                 </div>
                 <div className="space-y-2 sm:col-span-2">
