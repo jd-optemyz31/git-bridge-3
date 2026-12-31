@@ -190,9 +190,7 @@ export const getBlastAnalysis = createServerFn({ method: "GET" })
     const clientName = clientJoin && typeof clientJoin === "object" ? clientJoin.name : null;
     const locationId =
       clientJoin && typeof clientJoin === "object" ? (clientJoin.ghl_location_id ?? null) : null;
-    const warnings = Array.isArray(row.warnings)
-      ? row.warnings.map((w: unknown) => String(w))
-      : [];
+    const warnings = Array.isArray(row.warnings) ? row.warnings.map((w: unknown) => String(w)) : [];
 
     return {
       id: row.id,
@@ -537,5 +535,3 @@ export const reanalyzeBlastReport = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     return startReportReanalysisJob(context.supabase, context.userId, data.reportId);
   });
-
-export { blastProgress } from "./blast-progress.server";

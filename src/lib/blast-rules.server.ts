@@ -16,10 +16,7 @@ import {
   timestampOf,
   valueText,
 } from "./blast-helpers.server";
-import type {
-  IndividualBooking,
-  ThreadTimelineMessage,
-} from "./blast-attribution-types";
+import type { IndividualBooking, ThreadTimelineMessage } from "./blast-attribution-types";
 import {
   evaluatePostBlastInboundAuthenticity,
   inspectTimelineSignals,
@@ -97,7 +94,9 @@ export function splitBlastTimeline(
     };
   }
 
-  const windowStart = opts.dateStart ? Date.parse(`${opts.dateStart}T00:00:00.000Z`) - 86_400_000 : 0;
+  const windowStart = opts.dateStart
+    ? Date.parse(`${opts.dateStart}T00:00:00.000Z`) - 86_400_000
+    : 0;
   const windowEnd = opts.dateEnd
     ? Date.parse(`${opts.dateEnd}T23:59:59.999Z`) + 2 * 86_400_000
     : Number.POSITIVE_INFINITY;
@@ -204,7 +203,12 @@ export function selectAnchoredBlastThread(
     .trim()
     .toLowerCase();
   if (!phrase || !messages.length) {
-    return { thread: [] as ThreadMessage[], latest: undefined, matchedBlast: undefined, blastFound: false };
+    return {
+      thread: [] as ThreadMessage[],
+      latest: undefined,
+      matchedBlast: undefined,
+      blastFound: false,
+    };
   }
   const blastMessages = [...messages]
     .reverse()
@@ -269,9 +273,9 @@ export function classifyConversationByRules(thread: ThreadTimelineMessage[]): Ru
         .trim(),
       isCall: Boolean(
         m.isCall ||
-          String(m.channel || "")
-            .toLowerCase()
-            .includes("call"),
+        String(m.channel || "")
+          .toLowerCase()
+          .includes("call"),
       ),
     }));
   const readable = inbound.filter((m) => m.text && !m.isCall);
@@ -396,7 +400,8 @@ export function buildContextualRulesCandidate(opts: {
       classification: "Neutral",
       replySubcategory: "Automated / Unrelated Response",
       serviceRelevance: "Unclear",
-      summary: "Automated or third-party promotional message; excluded from customer leads and bookings.",
+      summary:
+        "Automated or third-party promotional message; excluded from customer leads and bookings.",
       evidence: auth.automatedEvidence,
       schedulingStatus: "No Booking",
       serviceRequested: "",
@@ -414,7 +419,11 @@ export function buildContextualRulesCandidate(opts: {
   const serviceRequested = detectServiceLabel(postText);
 
   let classification = rule.classification;
-  if (sig.unverifiedSchedulingCall && classification !== "Opt-out" && classification !== "Negative") {
+  if (
+    sig.unverifiedSchedulingCall &&
+    classification !== "Opt-out" &&
+    classification !== "Negative"
+  ) {
     // Preserve Needs review visibility for unverified scheduling calls
     classification = "Needs review";
   } else if (
@@ -513,16 +522,21 @@ export function buildContextualRulesCandidate(opts: {
       serviceType = "New Paid Service";
       const amounts = extractDollarAmounts(postText);
       // Exclude discount amounts like "$450 off" when a larger job total is also stated
-      jobValue = amounts.length > 1 ? Math.max(...amounts) : amounts[0] ?? null;
+      jobValue = amounts.length > 1 ? Math.max(...amounts) : (amounts[0] ?? null);
       if (sig.hasUnrelatedAccidentSignal && !sig.referencesPromo) {
         blastAttribution = "Organic / Unrelated Booking";
         exclusionReason = "Paid damage replacement unrelated to the promotional campaign.";
       } else if (sig.referencesPromo && !sig.preBlastHadDormantInquiry) {
         blastAttribution = "Directly Attributed to Blast";
-        attributionEvidence = "Customer directly referenced the blast promotion and confirmed a new paid booking.";
-      } else if (sig.preBlastHadDormantInquiry && (sig.referencesPromo || classification === "Positive")) {
+        attributionEvidence =
+          "Customer directly referenced the blast promotion and confirmed a new paid booking.";
+      } else if (
+        sig.preBlastHadDormantInquiry &&
+        (sig.referencesPromo || classification === "Positive")
+      ) {
         blastAttribution = "Blast Influenced / Reactivated";
-        attributionEvidence = "Previously dormant lead re-engaged after the blast and confirmed a booking.";
+        attributionEvidence =
+          "Previously dormant lead re-engaged after the blast and confirmed a booking.";
       } else {
         blastAttribution = "Attribution Uncertain";
       }
@@ -622,7 +636,8 @@ export function blastContactAnalysisState({
     return {
       eligible: false,
       status: "No post-blast reply",
-      reason: "The outbound blast matched, but no later inbound customer message or call was found.",
+      reason:
+        "The outbound blast matched, but no later inbound customer message or call was found.",
     };
   }
   return { eligible: true, status: "Analyzed", reason: "" };

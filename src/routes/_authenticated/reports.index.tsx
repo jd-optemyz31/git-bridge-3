@@ -8,6 +8,7 @@ import {
   deleteBlastAnalysis,
   type BlastReportListItem,
 } from "@/lib/blast.functions";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -79,8 +80,8 @@ function ReportsPage() {
       <div>
         <h1 className="text-2xl font-semibold">Blast Reports</h1>
         <p className="text-sm text-muted-foreground">
-          Every Blast Analyzer run is saved here as a report. Open any one to revisit the full
-          classified replies.
+          Every Blast Analyzer run is saved here with its classification version, verified bookings,
+          and blast attribution totals.
         </p>
       </div>
 
@@ -125,11 +126,12 @@ function ReportsPage() {
                   <TableRow>
                     <TableHead>Client</TableHead>
                     <TableHead>Date range</TableHead>
+                    <TableHead>Logic</TableHead>
                     <TableHead>Reply tag</TableHead>
                     <TableHead>Tagged</TableHead>
                     <TableHead>Positive</TableHead>
-                    <TableHead>Negative</TableHead>
-                    <TableHead>Opt-out</TableHead>
+                    <TableHead>Direct Bookings</TableHead>
+                    <TableHead>Assisted</TableHead>
                     <TableHead>Review</TableHead>
                     <TableHead>Created</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
@@ -142,12 +144,25 @@ function ReportsPage() {
                       <TableCell className="font-mono text-xs">
                         {r.dateStart} → {r.dateEnd}
                       </TableCell>
+                      <TableCell>
+                        <Badge variant="outline" className="font-mono text-[10px]">
+                          {r.classificationVersion}
+                        </Badge>
+                      </TableCell>
                       <TableCell className="text-sm">{r.replyTag}</TableCell>
                       <TableCell className="text-sm">{r.taggedContactCount}</TableCell>
-                      <TableCell className="text-sm text-emerald-600">{r.positiveCount}</TableCell>
-                      <TableCell className="text-sm text-rose-600">{r.negativeCount}</TableCell>
-                      <TableCell className="text-sm text-amber-600">{r.optOutCount}</TableCell>
-                      <TableCell className="text-sm text-sky-600">{r.needsReviewCount}</TableCell>
+                      <TableCell className="text-sm font-medium text-attr-direct">
+                        {r.positiveCount}
+                      </TableCell>
+                      <TableCell className="text-sm font-semibold text-attr-direct">
+                        {r.directAttributedCount}
+                      </TableCell>
+                      <TableCell className="text-sm font-medium text-attr-influenced">
+                        {r.blastInfluencedCount}
+                      </TableCell>
+                      <TableCell className="text-sm text-attr-pending">
+                        {r.manualReviewCount}
+                      </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
                         {new Date(r.createdAt).toLocaleString()}
                       </TableCell>

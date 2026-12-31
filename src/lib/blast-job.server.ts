@@ -46,10 +46,7 @@ import { resolveWorkflow, collectEnrollments } from "./blast-job-enroll.server";
 import { collectTaggedContacts } from "./blast-job-tags.server";
 import { exportConversationMessages } from "./blast-job-export.server";
 import type { BlastJobStore } from "./blast-job-store.server";
-import {
-  CLASSIFICATION_VERSION,
-  type VerifiedAppointment,
-} from "./blast-attribution-types";
+import { CLASSIFICATION_VERSION, type VerifiedAppointment } from "./blast-attribution-types";
 import { computeBookingAttributionMetrics } from "./blast-attribution-metrics";
 
 export * from "./blast-job-shared.server";

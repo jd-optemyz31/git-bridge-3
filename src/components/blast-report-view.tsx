@@ -1,25 +1,33 @@
 import { useMemo, useState } from "react";
-import { CalendarCheck, FileDown, Info, Sparkles } from "lucide-react";
+import { AlertTriangle, Download, FileDown, Info, Sparkles } from "lucide-react";
+import {
+  buildBlastReportCsv,
+  computeBookingAttributionMetrics,
+} from "@/lib/blast-attribution-metrics";
+import type { BlastReply } from "@/lib/blast.functions";
+import {
+  BlastAttributionDashboard,
+  matchesMetricFilter,
+  type MetricFilterKey,
+} from "@/components/blast-attribution-dashboard";
+import { BlastContactsTable, type BlastTableFilterState } from "@/components/blast-contacts-table";
+import { BlastManualCorrectionDialog } from "@/components/blast-manual-correction-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import type { BlastReply } from "@/lib/blast.functions";
 
 export type BlastReportViewData = {
+  id?: string | undefined;
   clientName: string;
+  locationId?: string | null | undefined;
   dateStart: string;
   dateEnd: string;
   replyTag: string;
-  workflowName?: string | null;
+  workflowName?: string | null | undefined;
   messagePhrase: string;
+  classificationVersion?: string | undefined;
+  recipientDenominatorType?: string | undefined;
+  warnings?: string[] | undefined;
   analysisMethod: string | null;
   summary: string | null;
   taggedContactCount: number;
@@ -34,12 +42,11 @@ export type BlastReportViewData = {
   replies: BlastReply[];
 };
 
-const ORDER = ["Positive", "Negative", "Neutral", "Opt-out", "Needs review"];
-const FILTERS = ["All", ...ORDER];
+const REPLY_SORT_ORDER = ["Positive", "Negative", "Neutral", "Opt-out", "Needs review"];
 
-function rank(c: string) {
-  const i = ORDER.indexOf(c);
-  return i === -1 ? ORDER.length : i;
+function replyRank(c: string): number {
+  const i = REPLY_SORT_ORDER.indexOf(c);
+  return i === -1 ? REPLY_SORT_ORDER.length : i;
 }
 
 function summaryPoints(summary: string | null): string[] {
@@ -50,10 +57,129 @@ function summaryPoints(summary: string | null): string[] {
   return parts.map((p) => p.trim()).filter(Boolean);
 }
 
-export function BlastReportView({ report }: { report: BlastReportViewData }) {
-  const [filter, setFilter] = useState("All");
+function matchesConfidenceTier(r: BlastReply, tier: string): boolean {
+  if (tier === "All") return true;
+  const scores = [r.replyConfidence, r.bookingConfidence, r.attributionConfidence].filter(
+    (s): s is number => s != null && Number.isFinite(s),
+  );
+  if (!scores.length) return tier === "<50%";
+  const minPct = Math.round(Math.min(...scores) * 100);
+  if (tier === "90-100%") return minPct >= 90;
+  if (tier === "75-89%") return minPct >= 75 && minPct < 90;
+  if (tier === "50-74%") return minPct >= 50 && minPct < 75;
+  if (tier === "<50%") return minPct < 50;
+  return true;
+}
 
-  const stats: { label: string; value: number; tone: string }[] = [
+const DEFAULT_FILTERS: BlastTableFilterState = {
+  replyFilter: "All",
+  schedulingFilter: "All",
+  serviceTypeFilter: "All",
+  attributionFilter: "All",
+  confidenceFilter: "All",
+  manualReviewOnly: false,
+};
+
+export function BlastReportView({
+  report,
+  onManualUpdated,
+}: {
+  report: BlastReportViewData;
+  onManualUpdated?: () => void;
+}) {
+  const [filters, setFilters] = useState<BlastTableFilterState>(DEFAULT_FILTERS);
+  const [metricFilter, setMetricFilter] = useState<MetricFilterKey>("all");
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [editingReply, setEditingReply] = useState<BlastReply | null>(null);
+
+  const version = report.classificationVersion || "v2";
+  const metrics = useMemo(
+    () =>
+      computeBookingAttributionMetrics(report.replies, {
+        broadcastSize: report.broadcastSize,
+        taggedContactCount: report.taggedContactCount,
+        recipientDenominatorType: report.recipientDenominatorType,
+      }),
+    [
+      report.replies,
+      report.broadcastSize,
+      report.taggedContactCount,
+      report.recipientDenominatorType,
+    ],
+  );
+
+  const sortedFiltered = useMemo(() => {
+    const list = [...report.replies].sort((a, b) => {
+      if (a.analyzed !== b.analyzed) return a.analyzed ? -1 : 1;
+      const r = replyRank(a.classification) - replyRank(b.classification);
+      if (r !== 0) return r;
+      if (a.blastGeneratedBooking !== b.blastGeneratedBooking)
+        return a.blastGeneratedBooking ? -1 : 1;
+      if (a.blastAssistedBooking !== b.blastAssistedBooking) return a.blastAssistedBooking ? -1 : 1;
+      if (a.scheduledService !== b.scheduledService) return a.scheduledService ? -1 : 1;
+      return (b.lastReplyDate || "").localeCompare(a.lastReplyDate || "");
+    });
+
+    return list.filter((r) => {
+      if (!matchesMetricFilter(r, metricFilter)) return false;
+      if (filters.replyFilter !== "All" && r.classification !== filters.replyFilter) return false;
+      if (filters.schedulingFilter !== "All" && r.schedulingStatus !== filters.schedulingFilter)
+        return false;
+      if (filters.serviceTypeFilter !== "All" && r.serviceType !== filters.serviceTypeFilter)
+        return false;
+      if (filters.attributionFilter !== "All" && r.blastAttribution !== filters.attributionFilter)
+        return false;
+      if (!matchesConfidenceTier(r, filters.confidenceFilter)) return false;
+      if (
+        filters.manualReviewOnly &&
+        !(
+          r.manualReviewFlag ||
+          r.classification === "Needs review" ||
+          r.schedulingStatus === "Needs Review"
+        )
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [report.replies, metricFilter, filters]);
+
+  const hasActiveFilters =
+    metricFilter !== "all" ||
+    filters.replyFilter !== "All" ||
+    filters.schedulingFilter !== "All" ||
+    filters.serviceTypeFilter !== "All" ||
+    filters.attributionFilter !== "All" ||
+    filters.confidenceFilter !== "All" ||
+    filters.manualReviewOnly;
+
+  function resetAllFilters() {
+    setMetricFilter("all");
+    setFilters(DEFAULT_FILTERS);
+  }
+
+  function handleExportCsv() {
+    const csv = buildBlastReportCsv({
+      clientName: report.clientName,
+      workflowName: report.workflowName,
+      dateStart: report.dateStart,
+      dateEnd: report.dateEnd,
+      classificationVersion: version,
+      replies: report.replies,
+    });
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const safeClient = report.clientName.replace(/[^a-z0-9]+/gi, "-").toLowerCase() || "report";
+    a.href = url;
+    a.download = `blast-report-${safeClient}-${report.dateStart}-${version}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  const campaignStats = [
     {
       label: "Broadcast size",
       value: report.broadcastSize || report.taggedContactCount,
@@ -65,66 +191,72 @@ export function BlastReportView({ report }: { report: BlastReportViewData }) {
       tone: "text-foreground",
     },
     { label: "Replied", value: report.totalRepliedContacts, tone: "text-foreground" },
-    { label: "Positive", value: report.positiveCount, tone: "text-emerald-600" },
-    { label: "Scheduled service", value: report.scheduledCount, tone: "text-primary" },
+    { label: "Positive", value: report.positiveCount, tone: "text-attr-direct" },
     { label: "Neutral", value: report.neutralCount, tone: "text-muted-foreground" },
-    { label: "Negative", value: report.negativeCount, tone: "text-rose-600" },
-    { label: "Opt-out", value: report.optOutCount, tone: "text-amber-600" },
-    { label: "Needs review", value: report.needsReviewCount, tone: "text-sky-600" },
+    { label: "Negative", value: report.negativeCount, tone: "text-attr-cancelled" },
+    { label: "Opt-out", value: report.optOutCount, tone: "text-attr-existing" },
+    { label: "Needs review", value: report.needsReviewCount, tone: "text-attr-pending" },
   ];
 
-  const sorted = useMemo(() => {
-    const list = [...report.replies].sort((a, b) => {
-      const r = rank(a.classification) - rank(b.classification);
-      if (r !== 0) return r;
-      if (a.scheduledService !== b.scheduledService) return a.scheduledService ? -1 : 1;
-      return (b.lastReplyDate || "").localeCompare(a.lastReplyDate || "");
-    });
-    return filter === "All" ? list : list.filter((r) => r.classification === filter);
-  }, [report.replies, filter]);
-
-  const counts = (f: string) =>
-    f === "All"
-      ? report.replies.length
-      : report.replies.filter((r) => r.classification === f).length;
-
   const points = summaryPoints(report.summary);
-  const replyRate = report.taggedContactCount
-    ? Math.round((report.totalRepliedContacts / report.taggedContactCount) * 100)
-    : 0;
+  const warnings = report.warnings ?? [];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
+      {(warnings.length > 0 || version === "v1") && (
+        <div className="rounded-lg border border-attr-pending-border bg-attr-pending-soft p-3.5 text-xs text-attr-pending">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <div className="space-y-1">
+              {version === "v1" && (
+                <div>
+                  <strong>Historical v1 Report:</strong> Generated before v2 pre/post-blast
+                  attribution. Use <strong>Reanalyze with v2</strong> above to evaluate 90-day
+                  pre-blast history and attribution without altering this saved report.
+                </div>
+              )}
+              {warnings.map((w, idx) => (
+                <div key={idx}>{w}</div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       <Card className="print:shadow-none">
-        <CardHeader className="flex flex-row items-start justify-between gap-4">
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <CardTitle className="flex items-center gap-2">
+            <CardTitle className="flex flex-wrap items-center gap-2">
               <Sparkles className="h-4 w-4 text-primary" /> Report summary
+              <Badge variant="outline" className="font-mono text-[11px]">
+                Logic {version}
+              </Badge>
             </CardTitle>
             <CardDescription>
               {report.clientName} · {report.dateStart} → {report.dateEnd}
               {report.analysisMethod ? ` · ${report.analysisMethod}` : ""}
             </CardDescription>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            className="print:hidden"
-            onClick={() => window.print()}
-          >
-            <FileDown className="mr-1.5 h-4 w-4" /> Export PDF
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 print:hidden">
+            <Button variant="outline" size="sm" onClick={handleExportCsv}>
+              <Download className="mr-1.5 h-4 w-4" /> Export CSV
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => window.print()}>
+              <FileDown className="mr-1.5 h-4 w-4" /> Export PDF
+            </Button>
+          </div>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            {stats.map((s) => (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+            {campaignStats.map((s) => (
               <div key={s.label} className="rounded-lg border border-border bg-muted/40 p-3">
                 <div className={`text-2xl font-semibold ${s.tone}`}>{s.value}</div>
                 <div className="text-xs text-muted-foreground">{s.label}</div>
               </div>
             ))}
           </div>
-          <div className="space-y-1 text-sm">
+
+          <div className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-3">
             {report.workflowName && (
               <div>
                 <span className="text-muted-foreground">Workflow: </span>
@@ -137,11 +269,12 @@ export function BlastReportView({ report }: { report: BlastReportViewData }) {
                 <span className="font-medium">{report.replyTag}</span>
               </div>
             )}
-            <div>
+            <div className="sm:col-span-3">
               <span className="text-muted-foreground">Blast phrase: </span>
               <span className="font-medium">{report.messagePhrase}</span>
             </div>
           </div>
+
           {points.length > 0 && (
             <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
               {points.map((p, i) => (
@@ -152,135 +285,69 @@ export function BlastReportView({ report }: { report: BlastReportViewData }) {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Info className="h-4 w-4 text-primary" /> What this means
+      <BlastAttributionDashboard
+        metrics={metrics}
+        recipientDenominatorType={report.recipientDenominatorType}
+        metricFilter={metricFilter}
+        onSelectMetric={setMetricFilter}
+      />
+
+      <Card className="print:hidden">
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Info className="h-4 w-4 text-primary" /> How Attribution & Booking Validation Works
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <ul className="list-disc space-y-1.5 pl-5 text-sm text-muted-foreground">
+          <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
             <li>
-              <strong className="text-foreground">
-                Broadcast size ({report.broadcastSize || report.taggedContactCount}):
-              </strong>{" "}
-              {report.replyTag
-                ? "total people the blast was sent to — tagged contacts plus other outbound messages containing the blast phrase."
-                : "total contacts who went through the blast workflow in the selected dates."}
+              <strong className="text-attr-direct">Directly Attributed:</strong> New paid service
+              confirmed after the blast with clear campaign/promo evidence and no prior booking.
             </li>
             <li>
-              <strong className="text-foreground">
-                Replied ({report.totalRepliedContacts}, {replyRate}% of{" "}
-                {report.replyTag ? "tagged" : "workflow contacts"}):
-              </strong>{" "}
-              contacts who texted back after the blast.
+              <strong className="text-attr-influenced">Blast Influenced / Reactivated:</strong>{" "}
+              Dormant lead or prior quote re-engaged following the blast and booked paid work.
             </li>
             <li>
-              <strong className="text-foreground">Positive ({report.positiveCount}):</strong>{" "}
-              interested in the offer — pricing, booking or scheduling questions.
+              <strong className="text-attr-existing">Excluded Work:</strong> Pre-existing bookings,
+              active job continuations, warranty fixes, and complimentary aftercare never inflate
+              ROI.
             </li>
             <li>
-              <strong className="text-foreground">
-                Scheduled service ({report.scheduledCount}):
-              </strong>{" "}
-              positive leads whose conversation shows a booked or confirmed appointment afterwards.
-            </li>
-            <li>
-              <strong className="text-foreground">Neutral:</strong> questions or chatter not tied to
-              the offer. <strong className="text-foreground">Negative:</strong> not interested.{" "}
-              <strong className="text-foreground">Opt-out:</strong> asked to stop or are on
-              Do-Not-Disturb. <strong className="text-foreground">Needs review:</strong> unclear,
-              check manually.
+              <strong className="text-attr-pending">Strict Verification:</strong> Price
+              negotiations, taken slots, and calls without transcripts stay <em>Pending</em> or{" "}
+              <em>Needs Review</em>.
             </li>
           </ul>
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Classified replies</CardTitle>
-          <CardDescription>
-            Showing {sorted.length} of {report.replies.length} contact
-            {report.replies.length === 1 ? "" : "s"}.
-          </CardDescription>
-          <div className="flex flex-wrap gap-2 pt-2 print:hidden">
-            {FILTERS.map((f) => (
-              <Button
-                key={f}
-                size="sm"
-                variant={filter === f ? "default" : "outline"}
-                onClick={() => setFilter(f)}
-              >
-                {f} ({counts(f)})
-              </Button>
-            ))}
-          </div>
-        </CardHeader>
-        <CardContent className="p-0">
-          {sorted.length === 0 ? (
-            <p className="px-6 py-10 text-center text-sm text-muted-foreground">
-              No contacts to show.
-            </p>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Contact</TableHead>
-                  <TableHead>Last reply</TableHead>
-                  <TableHead>Classification</TableHead>
-                  <TableHead>Scheduled</TableHead>
-                  <TableHead>Method</TableHead>
-                  <TableHead className="text-right">Conf.</TableHead>
-                  <TableHead>Summary</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {sorted.map((r: BlastReply) => (
-                  <TableRow key={r.id}>
-                    <TableCell className="font-medium">{r.contactName}</TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {r.lastReplyDate ? new Date(r.lastReplyDate).toLocaleString() : "—"}
-                    </TableCell>
-                    <TableCell>
-                      <ClassificationBadge value={r.classification} />
-                    </TableCell>
-                    <TableCell>
-                      {r.scheduledService ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
-                          <CalendarCheck className="h-3.5 w-3.5" /> Scheduled
-                        </span>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">—</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {r.analysisMethod || "—"}
-                    </TableCell>
-                    <TableCell className="text-right text-xs text-muted-foreground">
-                      {r.confidence != null ? `${Math.round(r.confidence * 100)}%` : "—"}
-                    </TableCell>
-                    <TableCell className="max-w-md text-xs text-muted-foreground">
-                      {r.summary}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
+      <BlastContactsTable
+        totalCount={report.replies.length}
+        rows={sortedFiltered}
+        needsManualReviewCount={metrics.needsManualReview}
+        filters={filters}
+        hasActiveFilters={hasActiveFilters}
+        onChangeFilters={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
+        onResetFilters={resetAllFilters}
+        expandedIds={expandedIds}
+        onToggleExpanded={(id) => setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }))}
+        locationId={report.locationId}
+        canEdit={Boolean(report.id)}
+        onEditReply={setEditingReply}
+      />
+
+      {report.id && (
+        <BlastManualCorrectionDialog
+          open={Boolean(editingReply)}
+          onOpenChange={(next) => {
+            if (!next) setEditingReply(null);
+          }}
+          analysisId={report.id}
+          reply={editingReply}
+          onSaved={() => onManualUpdated?.()}
+        />
+      )}
     </div>
   );
-}
-
-function ClassificationBadge({ value }: { value: string }) {
-  const variant =
-    value === "Positive"
-      ? "default"
-      : value === "Negative" || value === "Opt-out"
-        ? "destructive"
-        : value === "Needs review"
-          ? "outline"
-          : "secondary";
-  return <Badge variant={variant as never}>{value}</Badge>;
 }

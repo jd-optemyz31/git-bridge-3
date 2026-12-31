@@ -182,7 +182,11 @@ export function computeBookingAttributionMetrics(
     }
 
     if (r.classification === "Positive") positiveKeys.add(key);
-    if (r.manualReviewFlag || r.classification === "Needs review" || r.schedulingStatus === "Needs Review") {
+    if (
+      r.manualReviewFlag ||
+      r.classification === "Needs review" ||
+      r.schedulingStatus === "Needs Review"
+    ) {
       needsManualReview++;
     }
     if (r.promotionAppliedToExistingBooking) promotionAppliedToExistingCount++;
@@ -212,7 +216,8 @@ export function computeBookingAttributionMetrics(
           if (sub.excludedFromCampaign && confirmedItems.length > 1) {
             if (sub.serviceType === "Existing Booking") preExistingBookings++;
             else if (sub.serviceType === "Existing Job / Continuation") existingJobContinuations++;
-            else if (sub.serviceType === "Warranty / Corrective Work") warrantyCorrectiveAppointments++;
+            else if (sub.serviceType === "Warranty / Corrective Work")
+              warrantyCorrectiveAppointments++;
             else if (sub.serviceType === "Complimentary Aftercare") complimentaryAftercare++;
           }
         }
@@ -300,10 +305,7 @@ export function computeBookingAttributionMetrics(
     positiveResponseRatePct: pct(positiveRespondents, uniqueRecipientCount),
     directBookingRatePct: pct(uniqueDirectBookingCustomers, uniqueRecipientCount),
     blastRelatedBookingRatePct: pct(uniqueBlastRelatedBookingCustomers, uniqueRecipientCount),
-    positiveToBookingConversionRatePct: pct(
-      positiveWithBlastBookingCustomers,
-      positiveRespondents,
-    ),
+    positiveToBookingConversionRatePct: pct(positiveWithBlastBookingCustomers, positiveRespondents),
   };
 }
 

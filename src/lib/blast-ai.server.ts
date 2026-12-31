@@ -2,10 +2,7 @@
 // Server-only.
 
 import { parseJsonMaybe, parseJsonObject, sanitizeApiDetail } from "./blast-helpers.server";
-import type {
-  ThreadTimelineMessage,
-  VerifiedAppointment,
-} from "./blast-attribution-types";
+import type { ThreadTimelineMessage, VerifiedAppointment } from "./blast-attribution-types";
 import {
   validateAndNormalizeAttribution,
   type ValidatedAttributionOutput,
@@ -56,12 +53,16 @@ export function readAiConfig(): BlastAiConfig {
 }
 
 function normalizeAiProvider(provider: string): "openai" | "openrouter" {
-  return String(provider || "openai").trim().toLowerCase() === "openrouter"
+  return String(provider || "openai")
+    .trim()
+    .toLowerCase() === "openrouter"
     ? "openrouter"
     : "openai";
 }
 function normalizeAiBaseUrl(value: string): string {
-  return String(value || "").trim().replace(/\/$/, "");
+  return String(value || "")
+    .trim()
+    .replace(/\/$/, "");
 }
 function normalizeOpenAiModel(model: string, provider: "openai" | "openrouter"): string {
   const clean = String(model || "gpt-4o-mini").trim();

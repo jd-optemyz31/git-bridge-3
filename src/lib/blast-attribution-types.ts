@@ -43,9 +43,7 @@ export const BLAST_ATTRIBUTIONS = [
 export type BlastAttribution = (typeof BLAST_ATTRIBUTIONS)[number];
 
 export type RecipientDenominatorType =
-  | "workflow_enrollment"
-  | "verified_delivery"
-  | "tagged_contacts";
+  "workflow_enrollment" | "verified_delivery" | "tagged_contacts";
 
 export type EvidenceExcerpt = {
   direction: "inbound" | "outbound" | "call" | "appointment" | "unknown";

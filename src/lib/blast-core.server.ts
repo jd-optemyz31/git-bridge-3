@@ -23,10 +23,7 @@ import {
 } from "./blast-rules.server";
 import { classifyBlastReplyWithAi, type BlastAiConfig } from "./blast-ai.server";
 import { blastProgress, mapWithConcurrency, type BlastProgress } from "./blast-progress.server";
-import {
-  CLASSIFICATION_VERSION,
-  type RecipientDenominatorType,
-} from "./blast-attribution-types";
+import { CLASSIFICATION_VERSION, type RecipientDenominatorType } from "./blast-attribution-types";
 import {
   computeBookingAttributionMetrics,
   type BlastReplyV2Fields,

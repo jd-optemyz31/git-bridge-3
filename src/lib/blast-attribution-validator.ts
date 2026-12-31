@@ -200,7 +200,8 @@ export function validateAndNormalizeAttribution(opts: {
       }
       schedulingStatus = "Scheduling Pending";
       exclusionReason =
-        exclusionReason || "Offered appointment slot was taken by another customer without rebooking.";
+        exclusionReason ||
+        "Offered appointment slot was taken by another customer without rebooking.";
     } else if (signals.unresolvedNegotiation && schedulingStatus === "Confirmed Booking") {
       schedulingStatus = "Scheduling Pending";
       validationNotes.push(
@@ -346,7 +347,8 @@ export function validateAndNormalizeAttribution(opts: {
   let individualBookings: IndividualBooking[] = Array.isArray(candidate.individualBookings)
     ? candidate.individualBookings.map((b) => {
         const st = normalizeSchedulingStatus(b.schedulingStatus);
-        const svt = st === "Confirmed Booking" ? normalizeServiceType(b.serviceType) : "Not Applicable";
+        const svt =
+          st === "Confirmed Booking" ? normalizeServiceType(b.serviceType) : "Not Applicable";
         const attr =
           st !== "Confirmed Booking"
             ? "Not Applicable"
@@ -439,7 +441,8 @@ export function validateAndNormalizeAttribution(opts: {
   // 7. Automatic Manual Review Flagging
   const reviewReasons: string[] = [];
   if (candidate.manualReviewReason) reviewReasons.push(candidate.manualReviewReason);
-  if (classification === "Needs review") reviewReasons.push("Reply sentiment requires manual review.");
+  if (classification === "Needs review")
+    reviewReasons.push("Reply sentiment requires manual review.");
   if (schedulingStatus === "Needs Review") {
     reviewReasons.push(
       signals.unverifiedSchedulingCall
@@ -451,16 +454,22 @@ export function validateAndNormalizeAttribution(opts: {
     reviewReasons.push("Confirmed booking has uncertain blast attribution.");
   }
   if (schedulingStatus === "Confirmed Booking" && serviceType === "Unknown") {
-    reviewReasons.push("Confirmed booking has unknown service type (new revenue vs existing work).");
+    reviewReasons.push(
+      "Confirmed booking has unknown service type (new revenue vs existing work).",
+    );
   }
   if (schedulingStatus === "Confirmed Booking" && bookingConfidence < 0.75) {
     reviewReasons.push(`Low booking confidence (${Math.round(bookingConfidence * 100)}%).`);
   }
   if ((blastGeneratedBooking || blastAssistedBooking) && attributionConfidence < 0.75) {
-    reviewReasons.push(`Ambiguous attribution confidence (${Math.round(attributionConfidence * 100)}%).`);
+    reviewReasons.push(
+      `Ambiguous attribution confidence (${Math.round(attributionConfidence * 100)}%).`,
+    );
   }
   if (historyIncomplete && schedulingStatus !== "No Booking") {
-    reviewReasons.push(historyWarning || "Conversation history prior to the blast may be incomplete.");
+    reviewReasons.push(
+      historyWarning || "Conversation history prior to the blast may be incomplete.",
+    );
   }
 
   const manualReviewFlag = reviewReasons.length > 0;

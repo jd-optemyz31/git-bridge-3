@@ -55,6 +55,25 @@
   --color-warning: var(--warning);
   --color-danger: var(--danger);
   --color-info: var(--info);
+  /* Attribution & booking status semantic palette */
+  --color-attr-direct: var(--attr-direct);
+  --color-attr-direct-soft: var(--attr-direct-soft);
+  --color-attr-direct-border: var(--attr-direct-border);
+  --color-attr-influenced: var(--attr-influenced);
+  --color-attr-influenced-soft: var(--attr-influenced-soft);
+  --color-attr-influenced-border: var(--attr-influenced-border);
+  --color-attr-organic: var(--attr-organic);
+  --color-attr-organic-soft: var(--attr-organic-soft);
+  --color-attr-organic-border: var(--attr-organic-border);
+  --color-attr-existing: var(--attr-existing);
+  --color-attr-existing-soft: var(--attr-existing-soft);
+  --color-attr-existing-border: var(--attr-existing-border);
+  --color-attr-pending: var(--attr-pending);
+  --color-attr-pending-soft: var(--attr-pending-soft);
+  --color-attr-pending-border: var(--attr-pending-border);
+  --color-attr-cancelled: var(--attr-cancelled);
+  --color-attr-cancelled-soft: var(--attr-cancelled-soft);
+  --color-attr-cancelled-border: var(--attr-cancelled-border);
 }
 
 :root {
@@ -99,10 +118,35 @@
   --gold-border: oklch(0.85 0.12 80);
   --charcoal: oklch(0.16 0.01 60);
   --charcoal-soft: oklch(0.22 0.01 60);
-  --success: oklch(0.6 0.2 145);
-  --warning: oklch(0.72 0.16 70);
+  --success: oklch(0.52 0.17 150);
+  --warning: oklch(0.62 0.16 75);
   --danger: oklch(0.55 0.22 27);
-  --info: oklch(0.6 0.18 250);
+  --info: oklch(0.54 0.18 250);
+
+  /* Section 10 Attribution & Booking Status Semantic Colors (Green, Blue, Gray, Orange, Yellow, Red) */
+  --attr-direct: oklch(0.46 0.16 150);
+  --attr-direct-soft: oklch(0.96 0.04 150);
+  --attr-direct-border: oklch(0.82 0.1 150);
+
+  --attr-influenced: oklch(0.48 0.17 250);
+  --attr-influenced-soft: oklch(0.96 0.035 250);
+  --attr-influenced-border: oklch(0.82 0.09 250);
+
+  --attr-organic: oklch(0.44 0.02 255);
+  --attr-organic-soft: oklch(0.95 0.008 255);
+  --attr-organic-border: oklch(0.84 0.015 255);
+
+  --attr-existing: oklch(0.52 0.17 50);
+  --attr-existing-soft: oklch(0.96 0.045 60);
+  --attr-existing-border: oklch(0.84 0.1 55);
+
+  --attr-pending: oklch(0.52 0.15 82);
+  --attr-pending-soft: oklch(0.97 0.055 88);
+  --attr-pending-border: oklch(0.85 0.12 85);
+
+  --attr-cancelled: oklch(0.5 0.2 27);
+  --attr-cancelled-soft: oklch(0.96 0.04 25);
+  --attr-cancelled-border: oklch(0.83 0.1 25);
 }
 
 .dark {
@@ -133,6 +177,30 @@
   --sidebar-accent-foreground: oklch(0.96 0.005 80);
   --sidebar-border: oklch(1 0 0 / 12%);
   --sidebar-ring: oklch(0.78 0.16 75);
+
+  --attr-direct: oklch(0.76 0.16 150);
+  --attr-direct-soft: oklch(0.26 0.05 150);
+  --attr-direct-border: oklch(0.42 0.1 150);
+
+  --attr-influenced: oklch(0.76 0.14 250);
+  --attr-influenced-soft: oklch(0.26 0.05 250);
+  --attr-influenced-border: oklch(0.42 0.1 250);
+
+  --attr-organic: oklch(0.76 0.02 255);
+  --attr-organic-soft: oklch(0.27 0.01 255);
+  --attr-organic-border: oklch(0.4 0.02 255);
+
+  --attr-existing: oklch(0.78 0.15 55);
+  --attr-existing-soft: oklch(0.27 0.05 55);
+  --attr-existing-border: oklch(0.44 0.1 55);
+
+  --attr-pending: oklch(0.82 0.14 85);
+  --attr-pending-soft: oklch(0.28 0.05 85);
+  --attr-pending-border: oklch(0.45 0.1 85);
+
+  --attr-cancelled: oklch(0.74 0.18 25);
+  --attr-cancelled-soft: oklch(0.27 0.06 25);
+  --attr-cancelled-border: oklch(0.44 0.12 25);
 }
 
 @layer base {

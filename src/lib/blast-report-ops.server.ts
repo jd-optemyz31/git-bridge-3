@@ -16,10 +16,7 @@ import { readAiConfig } from "./blast-ai.server";
 import { initialJobState, type BlastLogEntry } from "./blast-job-shared.server";
 import { writeAuditLog, type BlastReply } from "./blast-core.server";
 
-export function mapClassificationRowToReply(
-  c: any,
-  classificationVersion = "v1",
-): BlastReply {
+export function mapClassificationRowToReply(c: any, classificationVersion = "v1"): BlastReply {
   const isV1 = classificationVersion === "v1";
   const rawScheduling = c.scheduling_status;
   // Backward compatibility: v1 rows only stored `scheduled_service: boolean`
@@ -32,7 +29,9 @@ export function mapClassificationRowToReply(
       ? "Unknown"
       : normalizeServiceType(c.service_type);
   const blastAttribution =
-    isV1 && (!c.blast_attribution || c.blast_attribution === "Not Applicable") && c.scheduled_service
+    isV1 &&
+    (!c.blast_attribution || c.blast_attribution === "Not Applicable") &&
+    c.scheduled_service
       ? "Attribution Uncertain"
       : normalizeBlastAttribution(c.blast_attribution);
 

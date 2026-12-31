@@ -7,7 +7,10 @@
 import { describe, expect, test } from "bun:test";
 import { classifyBlastReplyWithAi, type BlastAiConfig } from "./blast-ai.server";
 import { splitBlastTimeline } from "./blast-rules.server";
-import { computeBookingAttributionMetrics, type BlastReplyV2Fields } from "./blast-attribution-metrics";
+import {
+  computeBookingAttributionMetrics,
+  type BlastReplyV2Fields,
+} from "./blast-attribution-metrics";
 import type { ThreadTimelineMessage } from "./blast-attribution-types";
 
 const RULES_CONFIG: BlastAiConfig = {
@@ -89,7 +92,11 @@ describe("Blast Analyzer v2 — Required 12 Scenarios & Validation Invariants", 
 
   test("TEST 2: Customer already scheduled 3 days before blast asks whether promo applies to upcoming appointment", async () => {
     const preBlast = [
-      msg("inbound", "2026-11-22T14:00:00Z", "Can I bring my truck in next Thursday at 10 AM for tint?"),
+      msg(
+        "inbound",
+        "2026-11-22T14:00:00Z",
+        "Can I bring my truck in next Thursday at 10 AM for tint?",
+      ),
       msg(
         "outbound",
         "2026-11-22T14:05:00Z",
@@ -154,7 +161,11 @@ describe("Blast Analyzer v2 — Required 12 Scenarios & Validation Invariants", 
         "Your full PPF installation is complete and ready for pickup! Remember you get a complimentary two-week wash.",
       ),
     ];
-    const blast = msg("outbound", "2026-11-25T16:00:00Z", "Winter Ceramic Special — save $300 this week!");
+    const blast = msg(
+      "outbound",
+      "2026-11-25T16:00:00Z",
+      "Winter Ceramic Special — save $300 this week!",
+    );
     const postBlast = [
       msg(
         "inbound",
@@ -217,11 +228,23 @@ describe("Blast Analyzer v2 — Required 12 Scenarios & Validation Invariants", 
   });
 
   test("TEST 5: Customer requests Wednesday availability, business offers 3 PM, then says another customer took that slot", async () => {
-    const blast = msg("outbound", "2026-11-25T16:00:00Z", "Save $250 on Ceramic Coating this week!");
+    const blast = msg(
+      "outbound",
+      "2026-11-25T16:00:00Z",
+      "Save $250 on Ceramic Coating this week!",
+    );
     const postBlast = [
-      msg("inbound", "2026-11-25T17:00:00Z", "Interested in the ceramic coating! What do you have Wednesday?"),
+      msg(
+        "inbound",
+        "2026-11-25T17:00:00Z",
+        "Interested in the ceramic coating! What do you have Wednesday?",
+      ),
       msg("outbound", "2026-11-25T17:05:00Z", "I have Wednesday at 3 PM available."),
-      msg("outbound", "2026-11-25T17:45:00Z", "Sorry, someone else just booked that appointment! Want Thursday instead?"),
+      msg(
+        "outbound",
+        "2026-11-25T17:45:00Z",
+        "Sorry, someone else just booked that appointment! Want Thursday instead?",
+      ),
     ];
 
     const res = await classifyBlastReplyWithAi({
@@ -346,9 +369,17 @@ describe("Blast Analyzer v2 — Required 12 Scenarios & Validation Invariants", 
 
   test("TEST 9: Existing customer requests $500 replacement of damaged PPF from an unrelated fender-bender", async () => {
     const preBlast = [
-      msg("outbound", "2026-09-10T20:00:00Z", "Thanks again for trusting us with your Porsche PPF!"),
+      msg(
+        "outbound",
+        "2026-09-10T20:00:00Z",
+        "Thanks again for trusting us with your Porsche PPF!",
+      ),
     ];
-    const blast = msg("outbound", "2026-11-25T16:00:00Z", "Holiday Ceramic Coating Sale — 20% off!");
+    const blast = msg(
+      "outbound",
+      "2026-11-25T16:00:00Z",
+      "Holiday Ceramic Coating Sale — 20% off!",
+    );
     const postBlast = [
       msg(
         "inbound",
@@ -383,7 +414,11 @@ describe("Blast Analyzer v2 — Required 12 Scenarios & Validation Invariants", 
   test("TEST 10: Previously dormant lead responds to blast, reopens prior quote, discusses promo, and schedules service", async () => {
     const preBlast = [
       msg("inbound", "2026-09-15T18:00:00Z", "How much for full ceramic coating on a Tahoe?"),
-      msg("outbound", "2026-09-15T18:10:00Z", "Our 5-year ceramic package for a Tahoe is $1,495. Want to get on the books?"),
+      msg(
+        "outbound",
+        "2026-09-15T18:10:00Z",
+        "Our 5-year ceramic package for a Tahoe is $1,495. Want to get on the books?",
+      ),
     ];
     const blast = msg(
       "outbound",
@@ -402,7 +437,11 @@ describe("Blast Analyzer v2 — Required 12 Scenarios & Validation Invariants", 
         "Yes! That brings it to $1,245. Does Wednesday at 8:30 AM work for drop-off?",
       ),
       msg("inbound", "2026-11-25T16:52:00Z", "Yes Wednesday at 8:30 works, put me down!"),
-      msg("outbound", "2026-11-25T16:55:00Z", "You're all set and confirmed for Wednesday at 8:30 AM!"),
+      msg(
+        "outbound",
+        "2026-11-25T16:55:00Z",
+        "You're all set and confirmed for Wednesday at 8:30 AM!",
+      ),
     ];
 
     const res = await classifyBlastReplyWithAi({
@@ -417,23 +456,37 @@ describe("Blast Analyzer v2 — Required 12 Scenarios & Validation Invariants", 
 
     expect(res.schedulingStatus).toBe("Confirmed Booking");
     expect(res.serviceType).toBe("New Paid Service");
-    expect(["Blast Influenced / Reactivated", "Directly Attributed to Blast"]).toContain(
-      res.blastAttribution,
-    );
+    expect(
+      ["Blast Influenced / Reactivated", "Directly Attributed to Blast"].includes(
+        res.blastAttribution,
+      ),
+    ).toBe(true);
     expect(res.blastGeneratedBooking || res.blastAssistedBooking).toBe(true);
   });
 
   test("TEST 11: Customer books a service following the blast and later cancels without rescheduling", async () => {
     const blast = msg("outbound", "2026-11-25T16:00:00Z", "Save $300 on PPF this week!");
     const postBlast = [
-      msg("inbound", "2026-11-25T17:00:00Z", "Let's book the PPF special! Can I come Thursday at 9?"),
-      msg("outbound", "2026-11-25T17:05:00Z", "Confirmed! You're on the schedule for Thursday at 9:00 AM."),
+      msg(
+        "inbound",
+        "2026-11-25T17:00:00Z",
+        "Let's book the PPF special! Can I come Thursday at 9?",
+      ),
+      msg(
+        "outbound",
+        "2026-11-25T17:05:00Z",
+        "Confirmed! You're on the schedule for Thursday at 9:00 AM.",
+      ),
       msg(
         "inbound",
         "2026-11-26T20:00:00Z",
         "Hey I need to cancel my appointment for Thursday, unexpected travel came up and I won't be able to reschedule right now.",
       ),
-      msg("outbound", "2026-11-26T20:10:00Z", "No problem, we cancelled Thursday for you. Reach out anytime."),
+      msg(
+        "outbound",
+        "2026-11-26T20:10:00Z",
+        "No problem, we cancelled Thursday for you. Reach out anytime.",
+      ),
     ];
 
     const res = await classifyBlastReplyWithAi({
@@ -454,7 +507,11 @@ describe("Blast Analyzer v2 — Required 12 Scenarios & Validation Invariants", 
 
   test("TEST 12: Customer already has $4,000 PPF appointment pre-blast, then adds $900 ceramic coating add-on specifically because of the blast promo", async () => {
     const preBlast = [
-      msg("inbound", "2026-11-20T15:00:00Z", "Let's lock in Tuesday Dec 2 for the $4,000 full PPF wrap."),
+      msg(
+        "inbound",
+        "2026-11-20T15:00:00Z",
+        "Let's lock in Tuesday Dec 2 for the $4,000 full PPF wrap.",
+      ),
       msg(
         "outbound",
         "2026-11-20T15:08:00Z",
@@ -507,8 +564,18 @@ describe("Blast Analyzer v2 — Required 12 Scenarios & Validation Invariants", 
     const split = splitBlastTimeline(
       [
         { id: "1", direction: "inbound", dateAdded: "2026-10-01T10:00:00Z", body: "Old question" },
-        { id: "2", direction: "outbound", dateAdded: "2026-11-25T16:00:00Z", body: "Promo phrase here" },
-        { id: "3", direction: "inbound", dateAdded: "2026-11-25T16:30:00Z", body: "Yes let's do it" },
+        {
+          id: "2",
+          direction: "outbound",
+          dateAdded: "2026-11-25T16:00:00Z",
+          body: "Promo phrase here",
+        },
+        {
+          id: "3",
+          direction: "inbound",
+          dateAdded: "2026-11-25T16:30:00Z",
+          body: "Yes let's do it",
+        },
       ],
       { messagePhrase: "Promo phrase" },
     );

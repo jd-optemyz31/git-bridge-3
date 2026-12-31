@@ -70,7 +70,9 @@ export function evaluatePostBlastInboundAuthenticity(postBlastMessages: ThreadTi
     (m) => !isAutomatedOrOtherBusinessInbound(m.text),
   );
   const automatedMessages = textInbound.filter((m) => isAutomatedOrOtherBusinessInbound(m.text));
-  const optOutMsg = [...humanInboundMessages].reverse().find((m) => isCustomerOptOutMessage(m.text));
+  const optOutMsg = [...humanInboundMessages]
+    .reverse()
+    .find((m) => isCustomerOptOutMessage(m.text));
   return {
     allAutomatedOrUnrelated: humanInboundMessages.length === 0 && automatedMessages.length > 0,
     hasCustomerOptOut: Boolean(optOutMsg),
@@ -91,7 +93,7 @@ const SLOT_TAKEN_UNAVAILABLE_PATTERN =
   /\b(someone\s+else\s+(?:just\s+)?(?:booked|took|grabbed)\s+that|another\s+customer\s+(?:just\s+)?(?:took|booked)\s+that|(?:slot|time|appointment)\s+(?:was\s+just\s+|is\s+no\s+longer\s+)(?:taken|booked|available)|no\s+longer\s+have\s+that\s+(?:time|slot|opening))\b/i;
 
 const BUSINESS_CONFIRMATION_PATTERN =
-  /\b(have\s+you\s+(?:on\s+the\s+schedule|down\s+for|booked|scheduled|confirmed)|you(?:'re| are)\s+(?:all\s+)?(?:on\s+the\s+schedule|booked|scheduled|confirmed|locked\s+in|set\s+for)|appointment\s+(?:is\s+)?(?:confirmed|booked|scheduled|locked\s+in)|we(?:'ll|\s+will)\s+see\s+you\s+(?:on\s+|at\s+|then|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow)|perfect,?\s*see\s+you\s+then|got\s+you\s+(?:down|scheduled|booked)\s+for|added\s+(?:that|it|ceramic|coating|tint|ppf).*?\s+to\s+your\s+(?:appointment|booking|schedule)|deposit\s+(?:received|confirmed)|payment\s+(?:received|confirmed)|thanks\s+for\s+(?:the\s+)?(?:deposit|payment)|your\s+(?:vehicle|car|truck|suv)\s+is\s+ready\s+for\s+pick[\s-]?up)\b/i;
+  /\b(have\s+you\s+(?:on\s+the\s+schedule|down\s+for|booked|scheduled|confirmed)|you(?:'re| are)\s+(?:all\s+)?(?:on\s+the\s+schedule|booked|scheduled|confirmed|locked\s+in|set\s+for)|(?:appointment|booking)\s+(?:is\s+)?(?:confirmed|booked|scheduled|locked\s+in)|(?:—|-|,)\s*confirmed\b|we(?:'ll|\s+will)\s+see\s+you\s+(?:on\s+|at\s+|then|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow)|perfect,?\s*see\s+you\s+then|got\s+you\s+(?:down|scheduled|booked)\s+for|added\s+.{1,65}?\s+to\s+your\s+(?:[\w\d]+\s+){0,4}?(?:appointment|booking|schedule)|deposit\s+(?:received|confirmed)|payment\s+(?:received|confirmed)|thanks\s+for\s+(?:the\s+)?(?:deposit|payment)|your\s+(?:vehicle|car|truck|suv)\s+is\s+ready\s+for\s+pick[\s-]?up)\b/i;
 
 const CUSTOMER_ACCEPTANCE_PATTERN =
   /\b((?:that|this|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s+works(?:\s+for\s+me)?|yes,?\s*i(?:'ll| will)\s+be\s+there|i(?:'ll| will)\s+(?:bring|drop)\s+it\s+(?:in|off)\s+then|see\s+you\s+(?:then|on\s+\w+|tomorrow|at\s+\d)|lock\s+(?:me|that)\s+in|put\s+me\s+down\s+for\s+that|just\s+(?:paid|sent)\s+(?:the\s+)?(?:deposit|payment)|paid\s+the\s+invoice|confirmed,?\s*thank(?:s|\s+you)|dropping\s+it\s+off\s+now)\b/i;
@@ -333,7 +335,9 @@ export function buildRealEvidenceExcerpts(opts: {
       timestamp: m.time || "",
       channel: m.channel || "SMS",
       phase: "pre-blast",
-      text: String(m.text || "").trim().slice(0, 500),
+      text: String(m.text || "")
+        .trim()
+        .slice(0, 500),
     });
   }
   if (matchedBlast && String(matchedBlast.text || "").trim()) {
@@ -342,7 +346,9 @@ export function buildRealEvidenceExcerpts(opts: {
       timestamp: matchedBlast.time || "",
       channel: matchedBlast.channel || "SMS",
       phase: "blast",
-      text: String(matchedBlast.text || "").trim().slice(0, 500),
+      text: String(matchedBlast.text || "")
+        .trim()
+        .slice(0, 500),
     });
   }
   const remaining = Math.max(2, maxExcerpts - excerpts.length);

@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useRef, useState } from "react";
+import { z } from "zod";
 import { Bomb, Loader2, FileText, Play, Square, ChevronDown, ChevronRight } from "lucide-react";
 import { listClients } from "@/lib/clients.functions";
 import {
@@ -23,18 +24,25 @@ import { Progress } from "@/components/ui/progress";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "sonner";
 
+const searchSchema = z.object({
+  jobId: z.string().uuid().optional(),
+});
+
 export const Route = createFileRoute("/_authenticated/blast-analyzer")({
+  validateSearch: (search) => searchSchema.parse(search),
   head: () => ({
     meta: [
       { title: "Blast Analyzer — Lead Hero Health Check" },
       {
         name: "description",
-        content: "Analyze replies from contacts who went through a blast workflow.",
+        content:
+          "Analyze SMS blast replies, verify confirmed bookings, and measure marketing attribution.",
       },
       { property: "og:title", content: "Blast Analyzer — Lead Hero Health Check" },
       {
         property: "og:description",
-        content: "Analyze replies from contacts who went through a blast workflow.",
+        content:
+          "Analyze SMS blast replies, verify confirmed bookings, and measure marketing attribution.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
@@ -44,6 +52,7 @@ export const Route = createFileRoute("/_authenticated/blast-analyzer")({
 });
 
 function BlastAnalyzerPage() {
+  const { jobId: initialJobId } = Route.useSearch();
   const queryClient = useQueryClient();
   const listFn = useServerFn(listClients);
   const startFn = useServerFn(startBlastJob);
@@ -65,6 +74,7 @@ function BlastAnalyzerPage() {
   const [job, setJob] = useState<BlastJobView | null>(null);
   const [running, setRunning] = useState(false);
   const stopRef = useRef(false);
+  const autoAttachedJobRef = useRef<string | null>(null);
 
   const selectedClient = (clients ?? []).find((c) => c.id === clientId);
 
@@ -85,7 +95,6 @@ function BlastAnalyzerPage() {
           next = await stepFn({ data: { jobId } });
           consecutiveNetworkErrors = 0;
         } catch (e) {
-          // Dropped/timed-out step: progress is saved server-side, so back off and retry.
           consecutiveNetworkErrors++;
           if (consecutiveNetworkErrors >= 8) {
             toast.error(
@@ -124,6 +133,30 @@ function BlastAnalyzerPage() {
       queryClient.invalidateQueries({ queryKey: ["blast-reports"] });
     }
   }
+
+  // Automatically attach and drive when redirected from "Reanalyze with v2"
+  useEffect(() => {
+    if (!initialJobId || autoAttachedJobRef.current === initialJobId) return;
+    autoAttachedJobRef.current = initialJobId;
+    setJob({
+      id: initialJobId,
+      clientId: "",
+      clientName: "Reanalysis Run",
+      status: "running",
+      percent: 1,
+      phaseLabel: "Starting v2 reanalysis…",
+      error: null,
+      workflowName: "",
+      messagePhrase: "",
+      dateStart: "",
+      dateEnd: "",
+      logs: [],
+      analysisId: null,
+      createdAt: new Date().toISOString(),
+    });
+    void drive(initialJobId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialJobId]);
 
   async function handleStart() {
     try {
@@ -193,8 +226,8 @@ function BlastAnalyzerPage() {
       <div>
         <h1 className="text-2xl font-semibold">Blast Analyzer</h1>
         <p className="text-sm text-muted-foreground">
-          Finds everyone who went through your blast workflow, locates the blast message in each
-          conversation by its phrase, and classifies the replies.
+          Evaluates pre-blast (90+ day) and post-blast conversations for reply sentiment, verified
+          scheduled bookings, service type, and true campaign attribution — strictly read-only.
         </p>
       </div>
 
@@ -202,8 +235,8 @@ function BlastAnalyzerPage() {
         <CardHeader>
           <CardTitle>Run analysis</CardTitle>
           <CardDescription>
-            Pick the client, the blast workflow name, the dates it ran, and a distinctive phrase
-            from the blast message.
+            Pick the client, the blast workflow name, the dates it ran, the reply tag, and a
+            distinctive phrase from the blast message.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -267,8 +300,8 @@ function BlastAnalyzerPage() {
                     onChange={(e) => setReplyTag(e.target.value)}
                   />
                   <p className="text-xs text-muted-foreground">
-                    Broadcast size comes from the workflow's enrollment logs. Only workflow contacts
-                    with this tag have their conversations loaded and analyzed.
+                    Broadcast size comes from the workflow's enrollment logs. Tagged contacts have
+                    both pre-blast and post-blast conversations analyzed.
                   </p>
                 </div>
                 <div className="space-y-2 sm:col-span-2">
@@ -280,8 +313,8 @@ function BlastAnalyzerPage() {
                     onChange={(e) => setPhrase(e.target.value)}
                   />
                   <p className="text-xs text-muted-foreground">
-                    Used to pick out this blast from other messages. Messages sent by automation are
-                    preferred when several match.
+                    Used to pinpoint each contact's exact blast timestamp as the attribution
+                    dividing line between pre-blast and post-blast history.
                   </p>
                 </div>
               </div>
@@ -340,7 +373,7 @@ function BlastAnalyzerPage() {
             <CardContent className="flex items-center gap-3 py-4">
               <FileText className="h-5 w-5 text-primary" />
               <div className="flex-1">
-                <p className="text-sm font-medium">Saved as a report</p>
+                <p className="text-sm font-medium">Saved as a v2 report</p>
                 <p className="text-xs text-muted-foreground">Reopen it anytime from Reports.</p>
               </div>
               <Button asChild variant="outline" size="sm">
@@ -353,12 +386,17 @@ function BlastAnalyzerPage() {
           {report && (
             <BlastReportView
               report={{
+                id: report.id,
                 clientName: report.clientName ?? "",
+                locationId: report.locationId,
                 dateStart: report.dateStart,
                 dateEnd: report.dateEnd,
                 replyTag: report.replyTag,
                 workflowName: report.workflowName,
                 messagePhrase: report.messagePhrase,
+                classificationVersion: report.classificationVersion,
+                recipientDenominatorType: report.recipientDenominatorType,
+                warnings: report.warnings,
                 analysisMethod: report.analysisMethod,
                 summary: report.summary,
                 taggedContactCount: report.taggedContactCount,
@@ -372,6 +410,12 @@ function BlastAnalyzerPage() {
                 needsReviewCount: report.needsReviewCount,
                 replies: report.replies,
               }}
+              onManualUpdated={() => {
+                void queryClient.invalidateQueries({
+                  queryKey: ["blast-analysis", job.analysisId],
+                });
+                void queryClient.invalidateQueries({ queryKey: ["blast-reports"] });
+              }}
             />
           )}
         </div>
@@ -381,7 +425,8 @@ function BlastAnalyzerPage() {
         <CardHeader>
           <CardTitle>Recent runs</CardTitle>
           <CardDescription>
-            Every run with its log — open one to see exactly why it stopped.
+            Every run with its log — open one to see step-by-step progress or resume where it
+            stopped.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-2">
