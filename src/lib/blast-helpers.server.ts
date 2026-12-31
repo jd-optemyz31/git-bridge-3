@@ -200,7 +200,34 @@ export function messageChannel(message: any): string {
 export function isCallMessage(message: any): boolean {
   const channel = messageChannel(message).toLowerCase();
   const type = valueText(message, ["type", "messageType", "message_type"]).toLowerCase();
-  return channel.includes("call") || type.includes("call");
+  return channel.includes("call") || type.includes("call") || Boolean(message?.meta?.call);
+}
+export function callDurationSeconds(message: any): number | null {
+  const raw =
+    message?.callDurationSeconds ??
+    message?.meta?.call?.duration ??
+    message?.call?.duration ??
+    message?.duration ??
+    null;
+  if (raw === null || raw === undefined || raw === "") return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+}
+export function callStatusText(message: any): string {
+  return (
+    valueText(message?.meta?.call || {}, ["status", "callStatus"]) ||
+    valueText(message, ["callStatus", "status"])
+  );
+}
+export function callTranscriptText(message: any): string {
+  return (
+    valueText(message, ["callTranscript", "transcription", "transcript"]) ||
+    valueText(message?.meta?.call || {}, ["transcription", "transcript"]) ||
+    valueText(message?.meta || {}, ["transcription", "transcript"])
+  );
+}
+export function extractAppointments(payload: any): any[] {
+  return findFirstArrayByKeys(payload, ["events", "appointments", "items", "results", "data"]);
 }
 export function isOutboundMessage(message: any): boolean {
   const direction = valueText(message, ["direction", "messageDirection", "type"]).toLowerCase();

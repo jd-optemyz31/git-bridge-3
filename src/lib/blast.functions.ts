@@ -1,5 +1,5 @@
-// Blast Analyzer — server functions (RPC wrappers).
-// Thin wrappers only: handlers delegate to imported server-only helpers.
+// Blast Analyzer — Server Functions (thin RPC wrappers ONLY).
+// Module scope contains ONLY imports, erased TypeScript types, and createServerFn exports.
 
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
@@ -25,13 +25,14 @@ import {
   type BlastAnalysis,
   type BlastReply,
 } from "./blast-core.server";
+import {
+  applyManualReplyCorrection,
+  mapClassificationRowToReply,
+  startReportReanalysisJob,
+} from "./blast-report-ops.server";
 
 export type { BlastAnalysis, BlastReply } from "./blast-core.server";
 export type { BlastJobView, BlastLogEntry } from "./blast-job.server";
-
-// ---------------------------------------------------------------------------
-// List ALL saved analyses across clients (for the Reports area)
-// ---------------------------------------------------------------------------
 
 export type BlastReportListItem = {
   id: string;
@@ -41,12 +42,18 @@ export type BlastReportListItem = {
   dateEnd: string;
   replyTag: string;
   messagePhrase: string;
+  classificationVersion: string;
+  broadcastSize: number;
   taggedContactCount: number;
   positiveCount: number;
   neutralCount: number;
   negativeCount: number;
   optOutCount: number;
   needsReviewCount: number;
+  confirmedBookingsCount: number;
+  directAttributedCount: number;
+  blastInfluencedCount: number;
+  manualReviewCount: number;
   totalRepliedContacts: number;
   analysisMethod: string | null;
   summary: string | null;
@@ -59,12 +66,12 @@ export const listAllBlastAnalyses = createServerFn({ method: "GET" })
     const { data: rows, error } = await context.supabase
       .from("blast_analyses")
       .select(
-        "id, client_id, date_start, date_end, reply_tag, message_phrase, total_replied_contacts, positive_count, neutral_count, negative_count, opt_out_count, needs_review_count, analysis_method, summary, created_at, clients(name)",
+        "id, client_id, date_start, date_end, reply_tag, message_phrase, classification_version, broadcast_size, tagged_contact_count, total_replied_contacts, positive_count, neutral_count, negative_count, opt_out_count, needs_review_count, confirmed_bookings_count, scheduled_count, direct_attributed_count, blast_influenced_count, manual_review_count, analysis_method, summary, created_at, clients(name)",
       )
       .order("created_at", { ascending: false });
     if (error) throw new Error(error.message);
     return (rows ?? []).map((r: any): BlastReportListItem => {
-      const clientJoin = (r as any)["clients"];
+      const clientJoin = (r as Record<string, any>)["clients"];
       const clientName = clientJoin && typeof clientJoin === "object" ? clientJoin.name : null;
       return {
         id: r.id,
@@ -74,12 +81,18 @@ export const listAllBlastAnalyses = createServerFn({ method: "GET" })
         dateEnd: r.date_end,
         replyTag: r.reply_tag,
         messagePhrase: r.message_phrase,
-        taggedContactCount: r.total_replied_contacts ?? 0,
+        classificationVersion: r.classification_version || "v1",
+        broadcastSize: r.broadcast_size ?? r.tagged_contact_count ?? r.total_replied_contacts ?? 0,
+        taggedContactCount: r.tagged_contact_count ?? r.total_replied_contacts ?? 0,
         positiveCount: r.positive_count ?? 0,
         neutralCount: r.neutral_count ?? 0,
         negativeCount: r.negative_count ?? 0,
         optOutCount: r.opt_out_count ?? 0,
         needsReviewCount: r.needs_review_count ?? 0,
+        confirmedBookingsCount: r.confirmed_bookings_count ?? r.scheduled_count ?? 0,
+        directAttributedCount: r.direct_attributed_count ?? 0,
+        blastInfluencedCount: r.blast_influenced_count ?? 0,
+        manualReviewCount: r.manual_review_count ?? r.needs_review_count ?? 0,
         totalRepliedContacts: r.total_replied_contacts ?? 0,
         analysisMethod: r.analysis_method ?? null,
         summary: r.summary ?? null,
@@ -88,10 +101,6 @@ export const listAllBlastAnalyses = createServerFn({ method: "GET" })
     });
   });
 
-// ---------------------------------------------------------------------------
-// List saved analyses for a client
-// ---------------------------------------------------------------------------
-
 export type BlastAnalysisSummary = {
   id: string;
   clientId: string;
@@ -99,6 +108,7 @@ export type BlastAnalysisSummary = {
   dateEnd: string;
   replyTag: string;
   messagePhrase: string;
+  classificationVersion: string;
   taggedContactCount: number;
   positiveCount: number;
   neutralCount: number;
@@ -111,11 +121,9 @@ export type BlastAnalysisSummary = {
   createdAt: string;
 };
 
-const listSchema = z.object({ clientId: z.string().uuid() });
-
 export const listBlastAnalyses = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .validator((data) => listSchema.parse(data))
+  .validator((data) => z.object({ clientId: z.string().uuid() }).parse(data))
   .handler(async ({ data, context }) => {
     const { data: rows, error } = await context.supabase
       .from("blast_analyses")
@@ -130,7 +138,8 @@ export const listBlastAnalyses = createServerFn({ method: "GET" })
       dateEnd: r.date_end,
       replyTag: r.reply_tag,
       messagePhrase: r.message_phrase,
-      taggedContactCount: r.total_replied_contacts ?? 0,
+      classificationVersion: r.classification_version || "v1",
+      taggedContactCount: r.tagged_contact_count ?? r.total_replied_contacts ?? 0,
       positiveCount: r.positive_count ?? 0,
       neutralCount: r.neutral_count ?? 0,
       negativeCount: r.negative_count ?? 0,
@@ -143,27 +152,25 @@ export const listBlastAnalyses = createServerFn({ method: "GET" })
     }));
   });
 
-// ---------------------------------------------------------------------------
-// Get a single analysis with its classified replies
-// ---------------------------------------------------------------------------
-
-const getSchema = z.object({ id: z.string().uuid() });
-
 export type BlastAnalysisDetail = BlastAnalysisSummary & {
   clientName: string | null;
+  locationId: string | null;
   workflowName: string | null;
   broadcastSize: number;
   scheduledCount: number;
+  recipientDenominatorType: string;
+  reanalyzedFromId: string | null;
+  warnings: string[];
   replies: BlastReply[];
 };
 
 export const getBlastAnalysis = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .validator((data) => getSchema.parse(data))
+  .validator((data) => z.object({ id: z.string().uuid() }).parse(data))
   .handler(async ({ data, context }) => {
     const { data: row, error } = await context.supabase
       .from("blast_analyses")
-      .select("*, clients(name)")
+      .select("*, clients(name, ghl_location_id)")
       .eq("id", data.id)
       .single();
     if (error || !row) throw new Error("Analysis not found.");
@@ -174,39 +181,31 @@ export const getBlastAnalysis = createServerFn({ method: "GET" })
       .eq("blast_analysis_id", data.id)
       .order("created_at", { ascending: true });
 
-    const replies: BlastReply[] = (clsRows ?? []).map((c: any): BlastReply => ({
-      id: c.id,
-      contactId: c.contact_id ?? "",
-      contactName: c.contact_name ?? "Unknown contact",
-      lastReplyDate: c.last_reply_date ?? "",
-      classification: c.classification,
-      summary: c.summary ?? "",
-      evidence: "",
-      threadMessageCount: 0,
-      blastContextMatched: false,
-      confidence: c.confidence ?? null,
-      analysisMethod: c.analysis_method ?? "",
-      analysisNote: "",
-      reviewStatus: c.review_status ?? "pending",
-      analysisStatus: "Analyzed",
-      analyzed: true,
-      serviceRelevance: "Unclear",
-      relevanceReason: "",
-      doNotDisturb: false,
-      dndChannel: "",
-      scheduledService: !!c.scheduled_service,
-    }));
+    const version = row.classification_version || "v1";
+    const replies: BlastReply[] = (clsRows ?? []).map((c: any) =>
+      mapClassificationRowToReply(c, version),
+    );
 
-    const clientJoin = (row as any)["clients"];
+    const clientJoin = (row as Record<string, any>)["clients"];
     const clientName = clientJoin && typeof clientJoin === "object" ? clientJoin.name : null;
+    const locationId =
+      clientJoin && typeof clientJoin === "object" ? (clientJoin.ghl_location_id ?? null) : null;
+    const warnings = Array.isArray(row.warnings)
+      ? row.warnings.map((w: unknown) => String(w))
+      : [];
 
     return {
       id: row.id,
       clientId: row.client_id,
       clientName,
+      locationId,
       workflowName: row.workflow_name_or_id ?? null,
-      broadcastSize: (row as any).broadcast_size ?? 0,
-      scheduledCount: (row as any).scheduled_count ?? 0,
+      classificationVersion: version,
+      recipientDenominatorType: row.recipient_denominator_type || "workflow_enrollment",
+      reanalyzedFromId: row.reanalyzed_from_id ?? null,
+      warnings,
+      broadcastSize: row.broadcast_size ?? 0,
+      scheduledCount: row.confirmed_bookings_count ?? row.scheduled_count ?? 0,
       dateStart: row.date_start,
       dateEnd: row.date_end,
       replyTag: row.reply_tag,
@@ -226,26 +225,24 @@ export const getBlastAnalysis = createServerFn({ method: "GET" })
     } satisfies BlastAnalysisDetail;
   });
 
-// ---------------------------------------------------------------------------
-// Chunked blast jobs: start → step (repeat) → done
-// ---------------------------------------------------------------------------
-
-const startSchema = z.object({
-  clientId: z.string().uuid(),
-  dateStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  dateEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  workflowName: z.string().trim().min(1, "Workflow name is required").max(200),
-  messagePhrase: z.string().trim().min(3, "Blast message phrase is required").max(500),
-  replyTag: z.string().trim().min(1, "Reply tag is required").max(200),
-});
-
 export type RunBlastResult = {
   analysis: BlastAnalysis;
 };
 
 export const startBlastJob = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((data) => startSchema.parse(data))
+  .validator((data) =>
+    z
+      .object({
+        clientId: z.string().uuid(),
+        dateStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        dateEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        workflowName: z.string().trim().min(1, "Workflow name is required").max(200),
+        messagePhrase: z.string().trim().min(3, "Blast message phrase is required").max(500),
+        replyTag: z.string().trim().min(1, "Reply tag is required").max(200),
+      })
+      .parse(data),
+  )
   .handler(async ({ data, context }) => {
     if (data.dateStart > data.dateEnd) throw new Error("Start date must be before end date.");
     const { data: clientRow, error: clientErr } = await context.supabase
@@ -262,14 +259,14 @@ export const startBlastJob = createServerFn({ method: "POST" })
       {
         at: new Date().toISOString(),
         level: "info",
-        message: `Run started for ${clientRow.name}: workflow "${data.workflowName}", ${data.dateStart} → ${data.dateEnd}, phrase "${data.messagePhrase}"${data.replyTag ? `, only contacts tagged "${data.replyTag}"` : ""}.`,
+        message: `Run started for ${clientRow.name} (v2 attribution): workflow "${data.workflowName}", ${data.dateStart} → ${data.dateEnd}, phrase "${data.messagePhrase}", reply tag "${data.replyTag}".`,
       },
       {
         at: new Date().toISOString(),
         level: aiConfig.apiKey ? "info" : "warn",
         message: aiConfig.apiKey
-          ? `AI classification: ${aiConfig.provider} · ${aiConfig.model}.`
-          : "No AI key configured — replies will be classified with rules only.",
+          ? `AI classification: ${aiConfig.provider} · ${aiConfig.model} (90d pre-blast + full post-blast attribution).`
+          : "No AI key configured — replies will be classified with contextual v2 rules + validation.",
       },
     ];
     const { data: job, error } = await context.supabase
@@ -295,11 +292,9 @@ export const startBlastJob = createServerFn({ method: "POST" })
     return { jobId: job.id as string };
   });
 
-const stepSchema = z.object({ jobId: z.string().uuid() });
-
 export const stepBlastJob = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((data) => stepSchema.parse(data))
+  .validator((data) => z.object({ jobId: z.string().uuid() }).parse(data))
   .handler(async ({ data, context }) => {
     const { data: job, error } = await context.supabase
       .from("blast_jobs")
@@ -319,6 +314,7 @@ export const stepBlastJob = createServerFn({ method: "POST" })
       workflowName: row.workflow_name || "",
       messagePhrase: row.message_phrase || "",
       replyTag: row.reply_tag || "",
+      reanalyzedFromId: row.reanalyze_of_analysis_id || null,
     };
 
     const fail = async (message: string) => {
@@ -360,10 +356,12 @@ export const stepBlastJob = createServerFn({ method: "POST" })
         await writeAuditLog(context.supabase, {
           userId: context.userId,
           clientId: client.id,
-          action: "blast.generate",
+          action: input.reanalyzedFromId ? "blast.reanalyze" : "blast.generate",
           targetType: "blast_analysis",
           targetId: analysis.id,
-          message: "Live blast analysis completed.",
+          message: input.reanalyzedFromId
+            ? `v2 reanalysis completed from report ${input.reanalyzedFromId}.`
+            : "Live v2 blast analysis completed.",
         });
         await store.clearMessages().catch(() => undefined);
         state.stage = "done";
@@ -371,7 +369,7 @@ export const stepBlastJob = createServerFn({ method: "POST" })
           {
             at: new Date().toISOString(),
             level: "info",
-            message: `Report saved: ${analysis.totalRepliedContacts} reply/replies classified out of ${analysis.taggedContactCount} workflow contact(s).`,
+            message: `Report saved (v2): ${analysis.totalRepliedContacts} reply/replies classified; ${analysis.directAttributedCount} direct + ${analysis.blastInfluencedCount} blast-assisted booking(s).`,
           },
         ]);
         const { data: updated } = await context.supabase
@@ -419,8 +417,6 @@ export const stepBlastJob = createServerFn({ method: "POST" })
       return jobRowToView(updated);
     } catch (e: any) {
       if (Number(e?.status) === 429) {
-        // Rate limited: keep the run alive and tell the browser how long to pause
-        // (the CRM's Retry-After when given, else 20s; capped at 2 minutes).
         const waitMs = Math.min(Math.max(Number(e?.retryAfterMs) || 0, 20_000), 120_000);
         const logs = appendLogs(existingLogs, [
           {
@@ -455,11 +451,9 @@ export const listBlastJobs = createServerFn({ method: "GET" })
     return (data ?? []).map(jobRowToView);
   });
 
-const cancelSchema = z.object({ jobId: z.string().uuid() });
-
 export const cancelBlastJob = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((data) => cancelSchema.parse(data))
+  .validator((data) => z.object({ jobId: z.string().uuid() }).parse(data))
   .handler(async ({ data, context }) => {
     const { error } = await context.supabase
       .from("blast_jobs")
@@ -470,10 +464,9 @@ export const cancelBlastJob = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
-// Re-open a failed, cancelled or stalled run so it continues from its last saved step.
 export const resumeBlastJob = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((data) => cancelSchema.parse(data))
+  .validator((data) => z.object({ jobId: z.string().uuid() }).parse(data))
   .handler(async ({ data, context }) => {
     const { error } = await context.supabase
       .from("blast_jobs")
@@ -484,21 +477,65 @@ export const resumeBlastJob = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
-// ---------------------------------------------------------------------------
-// Delete a saved blast analysis report
-// ---------------------------------------------------------------------------
-
-const deleteSchema = z.object({ id: z.string().uuid() });
-
 export const deleteBlastAnalysis = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((data) => deleteSchema.parse(data))
+  .validator((data) => z.object({ id: z.string().uuid() }).parse(data))
   .handler(async ({ data, context }) => {
     const { error } = await context.supabase.from("blast_analyses").delete().eq("id", data.id);
     if (error) throw new Error(error.message);
     return { ok: true };
   });
 
-// Re-export so callers can import progress shaping without reaching into the
-// server-only module directly.
+export const updateBlastReplyClassification = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data) =>
+    z
+      .object({
+        replyId: z.string().uuid(),
+        analysisId: z.string().uuid(),
+        classification: z.enum(["Positive", "Neutral", "Negative", "Opt-out", "Needs review"]),
+        schedulingStatus: z.enum([
+          "Confirmed Booking",
+          "Scheduling Pending",
+          "Cancelled / Lost Booking",
+          "No Booking",
+          "Needs Review",
+        ]),
+        serviceType: z.enum([
+          "New Paid Service",
+          "Existing Booking",
+          "Existing Job / Continuation",
+          "Warranty / Corrective Work",
+          "Complimentary Aftercare",
+          "Unknown",
+          "Not Applicable",
+        ]),
+        blastAttribution: z.enum([
+          "Directly Attributed to Blast",
+          "Blast Influenced / Reactivated",
+          "Organic / Unrelated Booking",
+          "Pre-Existing / Non-Attributable",
+          "Attribution Uncertain",
+          "Not Applicable",
+        ]),
+        serviceRequested: z.string().max(300).optional(),
+        appointmentDate: z.string().max(120).optional(),
+        jobValue: z.number().min(0).max(1_000_000).nullable().optional(),
+        promotionAppliedToExistingBooking: z.boolean().optional(),
+        correctionReason: z.string().trim().min(2, "Please provide a brief reason").max(500),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data, context }) => {
+    const userEmail = String((context.claims as Record<string, any>)?.["email"] || "");
+    return applyManualReplyCorrection(context.supabase, context.userId, userEmail, data);
+  });
+
+export const reanalyzeBlastReport = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data) => z.object({ reportId: z.string().uuid() }).parse(data))
+  .handler(async ({ data, context }) => {
+    return startReportReanalysisJob(context.supabase, context.userId, data.reportId);
+  });
+
 export { blastProgress } from "./blast-progress.server";

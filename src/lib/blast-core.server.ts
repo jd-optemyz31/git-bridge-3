@@ -1,5 +1,5 @@
-// Blast Analyzer — core analysis orchestration.
-// Server-only. Combines CRM export + thread anchoring + AI classification.
+// Blast Analyzer — core analysis types, live runner, and Cloud persistence.
+// Server-only.
 
 import crypto from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -7,11 +7,9 @@ import type { Database } from "@/integrations/supabase/types";
 import {
   contactId,
   contactName,
-  isInboundMessage,
   isOutboundMessage,
   messageContactId,
   messageText,
-  messageTimestamp,
 } from "./blast-helpers.server";
 import {
   highLevelExportMessages,
@@ -24,45 +22,49 @@ import {
   blastContactAnalysisState,
 } from "./blast-rules.server";
 import { classifyBlastReplyWithAi, type BlastAiConfig } from "./blast-ai.server";
-import { detectScheduledService } from "./blast-schedule.server";
 import { blastProgress, mapWithConcurrency, type BlastProgress } from "./blast-progress.server";
+import {
+  CLASSIFICATION_VERSION,
+  type RecipientDenominatorType,
+} from "./blast-attribution-types";
+import {
+  computeBookingAttributionMetrics,
+  type BlastReplyV2Fields,
+} from "./blast-attribution-metrics";
 
-export type BlastReply = {
-  id: string;
-  contactId: string;
-  contactName: string;
-  lastReplyDate: string;
-  classification: string;
-  summary: string;
-  evidence: string;
-  threadMessageCount: number;
-  blastContextMatched: boolean;
-  confidence: number | null;
-  analysisMethod: string;
-  analysisNote: string;
-  reviewStatus: string;
-  analysisStatus: string;
-  analyzed: boolean;
-  serviceRelevance: string;
-  relevanceReason: string;
-  doNotDisturb: boolean;
-  dndChannel: string;
-  scheduledService: boolean;
-};
+export type BlastReply = BlastReplyV2Fields;
 
 export type BlastAnalysis = {
   id: string;
   clientId: string;
   clientName: string;
+  locationId?: string | null | undefined;
   dateStart: string;
   dateEnd: string;
   replyTag: string;
   workflowName: string;
   messagePhrase: string;
   messageType: string;
+  classificationVersion: string;
+  recipientDenominatorType: RecipientDenominatorType;
+  reanalyzedFromId?: string | null | undefined;
+  warnings: string[];
   taggedContactCount: number;
   broadcastSize: number;
   scheduledCount: number;
+  confirmedBookingsCount: number;
+  newPaidBookingsCount: number;
+  directAttributedCount: number;
+  blastInfluencedCount: number;
+  organicUnrelatedCount: number;
+  preExistingCount: number;
+  existingJobContinuationCount: number;
+  warrantyCorrectiveCount: number;
+  complimentaryAftercareCount: number;
+  schedulingPendingCount: number;
+  cancelledBookingsCount: number;
+  attributionUncertainCount: number;
+  manualReviewCount: number;
   totalRepliedContacts: number;
   analyzedContactCount: number;
   matchedBlastCount: number;
@@ -79,6 +81,79 @@ export type BlastAnalysis = {
   replies: BlastReply[];
   createdAt: string;
 };
+
+export function emptyUnanalyzedReply(
+  base: {
+    id: string;
+    contactId: string;
+    contactName: string;
+    conversationId?: string | null | undefined;
+    doNotDisturb: boolean;
+    dndChannel: string;
+  },
+  status: string,
+  reason: string,
+  extra: Partial<BlastReply> = {},
+): BlastReply {
+  return {
+    id: base.id,
+    contactId: base.contactId,
+    contactName: base.contactName,
+    conversationId: base.conversationId ?? null,
+    blastSentDate: "",
+    firstResponseDate: "",
+    timeToFirstResponseMinutes: null,
+    lastReplyDate: "",
+    classification: "Not analyzed",
+    replySubcategory: "",
+    summary: reason,
+    evidence: status,
+    threadMessageCount: 0,
+    blastContextMatched: false,
+    confidence: null,
+    replyConfidence: null,
+    bookingConfidence: null,
+    attributionConfidence: null,
+    analysisMethod: "Not analyzed",
+    analysisNote: "",
+    reviewStatus: status,
+    analysisStatus: status,
+    analyzed: false,
+    serviceRelevance: "Unclear",
+    relevanceReason: reason,
+    doNotDisturb: base.doNotDisturb,
+    dndChannel: base.dndChannel,
+    scheduledService: false,
+    schedulingStatus: "No Booking",
+    serviceRequested: "",
+    serviceType: "Not Applicable",
+    appointmentDate: "",
+    blastAttribution: "Not Applicable",
+    promotionAppliedToExistingBooking: false,
+    blastGeneratedBooking: false,
+    blastAssistedBooking: false,
+    jobValue: null,
+    jobValueStatus: "",
+    preBlastContext: "",
+    postBlastSummary: "",
+    bookingEvidence: "",
+    attributionEvidence: "",
+    exclusionReason: reason,
+    evidenceExcerpts: [],
+    individualBookings: [],
+    manualReviewFlag: false,
+    manualReviewReason: "",
+    historyIncomplete: false,
+    historyWarning: "",
+    manuallyCorrected: false,
+    originalAiClassification: null,
+    correctionReason: "",
+    correctedAt: "",
+    correctedByEmail: "",
+    threadSnapshot: null,
+    ...extra,
+  };
+}
 
 export async function generateLiveBlastAnalysis({
   client,
@@ -99,7 +174,7 @@ export async function generateLiveBlastAnalysis({
   workflowName: string;
   messagePhrase: string;
   aiConfig: BlastAiConfig;
-  onProgress?: (p: BlastProgress) => void | Promise<void>;
+  onProgress?: ((p: BlastProgress) => void | Promise<void>) | undefined;
 }): Promise<BlastAnalysis> {
   if (onProgress) await onProgress(blastProgress("contacts", { count: 0 }));
   const contacts = await highLevelSearchContacts(client, token, {
@@ -112,12 +187,17 @@ export async function generateLiveBlastAnalysis({
     onPageProgress: ({ mode, count }) => onProgress?.(blastProgress("contacts", { mode, count })),
   });
 
-  const messageWindowCount = dailyUtcWindowsCount(dateStart, dateEnd);
+  const lookbackStart = new Date(Date.parse(`${dateStart}T00:00:00.000Z`) - 90 * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+  const cutoffEnd = new Date().toISOString().slice(0, 10);
+  const effectiveEnd = cutoffEnd > dateEnd ? cutoffEnd : dateEnd;
+  const messageWindowCount = dailyUtcWindowsCount(lookbackStart, effectiveEnd);
   if (onProgress)
     await onProgress(blastProgress("messages", { done: 0, total: messageWindowCount }));
   const messages = await highLevelExportMessages(client, token, {
-    dateStart,
-    dateEnd,
+    dateStart: lookbackStart,
+    dateEnd: effectiveEnd,
     onWindowProgress: ({ done, total, messageCount }) =>
       onProgress?.(
         blastProgress("messages", {
@@ -133,17 +213,14 @@ export async function generateLiveBlastAnalysis({
   const contactIds = new Set(contacts.map((c) => contactId(c)));
   const contactContexts = contacts.map((contact) => {
     const id = contactId(contact);
-    const ctx = blastThreadForContact(messages, id, messagePhrase);
+    const ctx = blastThreadForContact(messages, id, messagePhrase, { dateStart, dateEnd });
     return {
       contact,
       contactId: id,
-      latest: ctx.latest,
-      latestCandidate: ctx.latestCandidate,
-      thread: ctx.thread,
-      matchedBlast: ctx.matchedBlast,
-      blastFound: ctx.blastFound,
+      ...ctx,
     };
   });
+
   const contactsWithMatchedBlast = contactContexts.filter((c) => c.blastFound);
   const contactsWithInboundReplies = contactContexts.filter((c) => c.blastFound && c.latest);
   const total = contactContexts.length;
@@ -156,38 +233,35 @@ export async function generateLiveBlastAnalysis({
       blastFound: ctx.blastFound,
       latest: ctx.latest,
     });
-    const lastReplyDate = messageTimestamp(ctx.latest || ctx.latestCandidate) || "";
     if (!analysisState.eligible) {
       progressDone++;
       if (onProgress) await onProgress(blastProgress("classifying", { done: progressDone, total }));
-      return {
-        id: crypto.randomUUID(),
-        contactId: ctx.contactId,
-        contactName: contactName(ctx.contact),
-        lastReplyDate,
-        classification: "Not analyzed",
-        summary: analysisState.reason,
-        evidence: analysisState.status,
-        threadMessageCount: ctx.thread.length,
-        blastContextMatched: ctx.blastFound,
-        confidence: null,
-        analysisMethod: "Not analyzed",
-        analysisNote: "",
-        reviewStatus: analysisState.status,
-        analysisStatus: analysisState.status,
-        analyzed: false,
-        serviceRelevance: "Unclear",
-        relevanceReason: analysisState.reason,
-        doNotDisturb: dndStatus.isDnd,
-        dndChannel: dndStatus.isDnd ? dndStatus.channel : "",
-        scheduledService: false,
-      } satisfies BlastReply;
+      return emptyUnanalyzedReply(
+        {
+          id: crypto.randomUUID(),
+          contactId: ctx.contactId,
+          contactName: contactName(ctx.contact),
+          doNotDisturb: dndStatus.isDnd,
+          dndChannel: dndStatus.isDnd ? dndStatus.channel : "",
+        },
+        analysisState.status,
+        analysisState.reason,
+        {
+          blastSentDate: ctx.blastSentDate,
+          lastReplyDate: ctx.lastReplyDate,
+          blastContextMatched: ctx.blastFound,
+          threadMessageCount: ctx.postBlast.length,
+        },
+      );
     }
 
     const analysis = await classifyBlastReplyWithAi({
       phrase: messagePhrase,
       promotedOffer: ctx.matchedBlast?.text || "",
-      thread: ctx.thread,
+      blastSentDate: ctx.blastSentDate,
+      preBlast: ctx.preBlast,
+      matchedBlast: ctx.matchedBlast,
+      postBlast: ctx.postBlast,
       dndStatus,
       aiConfig,
     });
@@ -197,15 +271,21 @@ export async function generateLiveBlastAnalysis({
       id: crypto.randomUUID(),
       contactId: ctx.contactId,
       contactName: contactName(ctx.contact),
-      lastReplyDate,
+      conversationId: null,
+      blastSentDate: ctx.blastSentDate,
+      firstResponseDate: ctx.firstResponseDate,
+      timeToFirstResponseMinutes: ctx.timeToFirstResponseMinutes,
+      lastReplyDate: ctx.lastReplyDate,
       classification: analysis.classification,
+      replySubcategory: analysis.replySubcategory,
       summary: analysis.summary,
-      evidence:
-        analysis.evidence ||
-        `Matched HighLevel contact tag "${replyTag}" within the selected date range.`,
-      threadMessageCount: ctx.thread.length,
-      blastContextMatched: ctx.blastFound,
-      confidence: analysis.confidence,
+      evidence: analysis.evidence,
+      threadMessageCount: ctx.preBlast.length + ctx.postBlast.length + 1,
+      blastContextMatched: true,
+      confidence: analysis.replyConfidence,
+      replyConfidence: analysis.replyConfidence,
+      bookingConfidence: analysis.bookingConfidence,
+      attributionConfidence: analysis.attributionConfidence,
       analysisMethod: analysis.analysisMethod,
       analysisNote: analysis.analysisNote,
       reviewStatus: analysis.reviewStatus,
@@ -215,15 +295,50 @@ export async function generateLiveBlastAnalysis({
       relevanceReason: analysis.relevanceReason,
       doNotDisturb: dndStatus.isDnd,
       dndChannel: dndStatus.isDnd ? dndStatus.channel : "",
-      scheduledService: detectScheduledService(ctx.thread, analysis.classification),
+      scheduledService: analysis.scheduledService,
+      schedulingStatus: analysis.schedulingStatus,
+      serviceRequested: analysis.serviceRequested,
+      serviceType: analysis.serviceType,
+      appointmentDate: analysis.appointmentDate,
+      blastAttribution: analysis.blastAttribution,
+      promotionAppliedToExistingBooking: analysis.promotionAppliedToExistingBooking,
+      blastGeneratedBooking: analysis.blastGeneratedBooking,
+      blastAssistedBooking: analysis.blastAssistedBooking,
+      jobValue: analysis.jobValue,
+      jobValueStatus: analysis.jobValueStatus,
+      preBlastContext: analysis.preBlastContext,
+      postBlastSummary: analysis.postBlastSummary,
+      bookingEvidence: analysis.bookingEvidence,
+      attributionEvidence: analysis.attributionEvidence,
+      exclusionReason: analysis.exclusionReason,
+      evidenceExcerpts: analysis.evidenceExcerpts,
+      individualBookings: analysis.individualBookings,
+      manualReviewFlag: analysis.manualReviewFlag,
+      manualReviewReason: analysis.manualReviewReason,
+      historyIncomplete: false,
+      historyWarning: "",
+      manuallyCorrected: false,
+      originalAiClassification: {
+        classification: analysis.classification,
+        schedulingStatus: analysis.schedulingStatus,
+        serviceType: analysis.serviceType,
+        blastAttribution: analysis.blastAttribution,
+        jobValue: analysis.jobValue,
+        appointmentDate: analysis.appointmentDate,
+        replyConfidence: analysis.replyConfidence,
+        bookingConfidence: analysis.bookingConfidence,
+        attributionConfidence: analysis.attributionConfidence,
+      },
+      correctionReason: "",
+      correctedAt: "",
+      correctedByEmail: "",
+      threadSnapshot: {
+        preBlast: ctx.preBlast.slice(-25),
+        matchedBlast: ctx.matchedBlast,
+        postBlast: ctx.postBlast.slice(0, 40),
+      },
     } satisfies BlastReply;
   });
-
-  const noBlastMatchCount = Math.max(0, contacts.length - contactsWithMatchedBlast.length);
-  const matchedBlastWithoutReplyCount = Math.max(
-    0,
-    contactsWithMatchedBlast.length - contactsWithInboundReplies.length,
-  );
 
   const phraseMatches = messages.filter((m) => {
     if (!messagePhrase) return false;
@@ -234,88 +349,69 @@ export async function generateLiveBlastAnalysis({
       messageText(m).toLowerCase().includes(messagePhrase.toLowerCase())
     );
   });
+  const broadcastSize = contacts.length + phraseMatches.length;
   const analyzedReplies = replies.filter((r) => r.analyzed);
   const counts = analyzedReplies.reduce<Record<string, number>>((acc, r) => {
     acc[r.classification] = (acc[r.classification] || 0) + 1;
     return acc;
   }, {});
-  const aiClassifiedCount = analyzedReplies.filter((r) =>
-    String(r.analysisMethod || "").startsWith("AI"),
-  ).length;
-  const fallbackClassifiedCount = analyzedReplies.filter((r) =>
-    String(r.analysisMethod || "").includes("Rules"),
-  ).length;
-  const dndClassifiedCount = analyzedReplies.filter(
-    (r) => r.analysisMethod === "HighLevel DND",
-  ).length;
-  const analysisMethods = [
-    aiClassifiedCount ? "AI" : "",
-    dndClassifiedCount ? "HighLevel DND" : "",
-    fallbackClassifiedCount ? (aiConfig.apiKey ? "rules fallback" : "rules") : "",
-  ].filter(Boolean);
-  const analysisMethod = analysisMethods.length
-    ? analysisMethods.join(" + ")
-    : "No classifications";
-  const methodParts = [
-    aiClassifiedCount ? `${aiClassifiedCount} reply/replies were classified by AI` : "",
-    dndClassifiedCount
-      ? `${dndClassifiedCount} were classified from read-only HighLevel DND status`
-      : "",
-    fallbackClassifiedCount
-      ? `${fallbackClassifiedCount} used ${aiConfig.apiKey ? "rules fallback" : "rules because AI is not configured"}`
-      : "",
-  ].filter(Boolean);
-  const methodSummary = methodParts.length
-    ? `${methodParts.join(", ")}.`
-    : "No reply conversations were classified.";
-  const fallbackReasons = [...new Set(analyzedReplies.map((r) => r.analysisNote).filter(Boolean))];
-  const fallbackReasonSummary = fallbackReasons.length
-    ? ` Reason: ${fallbackReasons.slice(0, 2).join(" ")}`
-    : "";
-  const blastContextMatches = analyzedReplies.filter((r) => r.blastContextMatched).length;
-  const threadSummary = `${blastContextMatches} classified reply thread(s) were anchored to the matching outbound blast and included every exported message from that blast onward inside the selected date range.`;
+  const metrics = computeBookingAttributionMetrics(replies, {
+    broadcastSize,
+    taggedContactCount: contacts.length,
+    recipientDenominatorType: "verified_delivery",
+  });
 
   return {
     id: crypto.randomUUID(),
     clientId: client.id,
     clientName: client.name,
+    locationId: client.locationId,
     dateStart,
     dateEnd,
     replyTag,
     workflowName,
     messagePhrase,
     messageType: "SMS",
+    classificationVersion: CLASSIFICATION_VERSION,
+    recipientDenominatorType: "verified_delivery",
+    warnings: [],
     taggedContactCount: contacts.length,
-    broadcastSize: contacts.length + phraseMatches.length,
-    scheduledCount: analyzedReplies.filter((r) => r.scheduledService).length,
+    broadcastSize,
+    scheduledCount: metrics.totalConfirmedBookings,
+    confirmedBookingsCount: metrics.totalConfirmedBookings,
+    newPaidBookingsCount: metrics.newPaidServiceBookings,
+    directAttributedCount: metrics.directlyAttributedBookings,
+    blastInfluencedCount: metrics.blastInfluencedBookings,
+    organicUnrelatedCount: metrics.organicUnrelatedBookings,
+    preExistingCount: metrics.preExistingBookings,
+    existingJobContinuationCount: metrics.existingJobContinuations,
+    warrantyCorrectiveCount: metrics.warrantyCorrectiveAppointments,
+    complimentaryAftercareCount: metrics.complimentaryAftercare,
+    schedulingPendingCount: metrics.schedulingPending,
+    cancelledBookingsCount: metrics.cancelledBookings,
+    attributionUncertainCount: metrics.attributionUncertain,
+    manualReviewCount: metrics.needsManualReview,
     totalRepliedContacts: analyzedReplies.length,
     analyzedContactCount: analyzedReplies.length,
     matchedBlastCount: contactsWithMatchedBlast.length,
-    noBlastMatchCount,
-    matchedBlastWithoutReplyCount,
+    noBlastMatchCount: Math.max(0, contacts.length - contactsWithMatchedBlast.length),
+    matchedBlastWithoutReplyCount: Math.max(
+      0,
+      contactsWithMatchedBlast.length - contactsWithInboundReplies.length,
+    ),
     positiveCount: counts["Positive"] || 0,
     neutralCount: counts["Neutral"] || 0,
     negativeCount: counts["Negative"] || 0,
     optOutCount: counts["Opt-out"] || 0,
     needsReviewCount: counts["Needs review"] || 0,
-    summary: [
-      `${contacts.length} tagged contact(s) were found and all ${contacts.length} are listed below.`,
-      `${contactsWithMatchedBlast.length} had a matching outbound blast.`,
-      `${contactsWithInboundReplies.length} had an inbound reply after that blast and were classified.`,
-      `${matchedBlastWithoutReplyCount} matched the blast but had no later inbound reply.`,
-      `${noBlastMatchCount} had no matching outbound blast and were not force-classified.`,
-      `${phraseMatches.length} extra message(s) matched the required phrase without the reply tag.`,
-      threadSummary,
-      `${methodSummary}${fallbackReasonSummary}`.trim(),
-    ].join("\n"),
+    summary: `${contacts.length} tagged contact(s) evaluated with 90-day pre-blast and full post-blast history.`,
     source: "live",
-    analysisMethod,
+    analysisMethod: aiConfig.apiKey ? "AI + validation" : "Rules + validation",
     replies,
     createdAt: new Date().toISOString(),
   };
 }
 
-// Local copy of dailyUtcWindows count (avoids importing the highlevel module just for counting)
 function dailyUtcWindowsCount(dateStart: string, dateEnd: string): number {
   if (!dateStart || !dateEnd) return 1;
   const rangeStart = Date.parse(`${dateStart}T00:00:00.000Z`);
@@ -323,10 +419,6 @@ function dailyUtcWindowsCount(dateStart: string, dateEnd: string): number {
   if (!Number.isFinite(rangeStart) || !Number.isFinite(rangeEnd) || rangeStart > rangeEnd) return 1;
   return Math.max(1, Math.round((rangeEnd - rangeStart) / 86_400_000) + 1);
 }
-
-// ---------------------------------------------------------------------------
-// Persistence (Cloud)
-// ---------------------------------------------------------------------------
 
 export async function persistBlastAnalysis(
   supabase: SupabaseClient<Database>,
@@ -343,10 +435,27 @@ export async function persistBlastAnalysis(
       reply_tag: analysis.replyTag,
       workflow_name_or_id: analysis.workflowName || null,
       message_phrase: analysis.messagePhrase,
+      classification_version: analysis.classificationVersion || CLASSIFICATION_VERSION,
+      recipient_denominator_type: analysis.recipientDenominatorType || "workflow_enrollment",
+      reanalyzed_from_id: analysis.reanalyzedFromId || null,
+      warnings: (analysis.warnings || []) as any,
       total_replied_contacts: analysis.totalRepliedContacts,
       tagged_contact_count: analysis.taggedContactCount,
       broadcast_size: analysis.broadcastSize,
-      scheduled_count: analysis.scheduledCount,
+      scheduled_count: analysis.confirmedBookingsCount,
+      confirmed_bookings_count: analysis.confirmedBookingsCount,
+      new_paid_bookings_count: analysis.newPaidBookingsCount,
+      direct_attributed_count: analysis.directAttributedCount,
+      blast_influenced_count: analysis.blastInfluencedCount,
+      organic_unrelated_count: analysis.organicUnrelatedCount,
+      pre_existing_count: analysis.preExistingCount,
+      existing_job_continuation_count: analysis.existingJobContinuationCount,
+      warranty_corrective_count: analysis.warrantyCorrectiveCount,
+      complimentary_aftercare_count: analysis.complimentaryAftercareCount,
+      scheduling_pending_count: analysis.schedulingPendingCount,
+      cancelled_bookings_count: analysis.cancelledBookingsCount,
+      attribution_uncertain_count: analysis.attributionUncertainCount,
+      manual_review_count: analysis.manualReviewCount,
       positive_count: analysis.positiveCount,
       negative_count: analysis.negativeCount,
       neutral_count: analysis.neutralCount,
@@ -365,20 +474,63 @@ export async function persistBlastAnalysis(
     blast_analysis_id: analysisId,
     contact_id: r.contactId || null,
     contact_name: r.contactName || null,
-    conversation_id: null,
+    conversation_id: r.conversationId || null,
     classification: r.classification,
+    reply_subcategory: r.replySubcategory || null,
     summary: r.summary || null,
-    evidence_message_ids: null,
-    confidence: r.confidence ?? null,
+    evidence_message_ids: r.evidence ? r.evidence.slice(0, 500) : null,
+    confidence: r.replyConfidence ?? r.confidence ?? null,
+    reply_confidence: r.replyConfidence ?? r.confidence ?? null,
+    booking_confidence: r.bookingConfidence ?? null,
+    attribution_confidence: r.attributionConfidence ?? null,
     analysis_method: r.analysisMethod || null,
-    review_status: r.reviewStatus || "pending",
-    scheduled_service: r.scheduledService,
+    analysis_status: r.analysisStatus || (r.analyzed ? "Analyzed" : "Not analyzed"),
+    analyzed: r.analyzed,
+    blast_context_matched: r.blastContextMatched,
+    thread_message_count: r.threadMessageCount || 0,
+    service_relevance: r.serviceRelevance || null,
+    relevance_reason: r.relevanceReason || null,
+    do_not_disturb: r.doNotDisturb,
+    dnd_channel: r.dndChannel || null,
+    review_status: r.reviewStatus || "Auto-classified",
+    scheduled_service: r.schedulingStatus === "Confirmed Booking",
+    scheduling_status: r.schedulingStatus,
+    service_requested: r.serviceRequested || null,
+    service_type: r.serviceType,
+    appointment_date: r.appointmentDate || null,
+    blast_attribution: r.blastAttribution,
+    promotion_applied_to_existing_booking: r.promotionAppliedToExistingBooking,
+    blast_generated_booking: r.blastGeneratedBooking,
+    blast_assisted_booking: r.blastAssistedBooking,
+    job_value: r.jobValue,
+    job_value_status: r.jobValueStatus || null,
+    blast_sent_date: r.blastSentDate || null,
+    first_response_date: r.firstResponseDate || null,
+    time_to_first_response_minutes: r.timeToFirstResponseMinutes,
     last_reply_date: r.lastReplyDate || null,
+    pre_blast_context: r.preBlastContext || null,
+    post_blast_summary: r.postBlastSummary || null,
+    booking_evidence: r.bookingEvidence || null,
+    attribution_evidence: r.attributionEvidence || null,
+    exclusion_reason: r.exclusionReason || null,
+    evidence_excerpts: (r.evidenceExcerpts || []) as any,
+    individual_bookings: (r.individualBookings || []) as any,
+    manual_review_flag: r.manualReviewFlag,
+    manual_review_reason: r.manualReviewReason || null,
+    history_incomplete: r.historyIncomplete,
+    history_warning: r.historyWarning || null,
+    manually_corrected: r.manuallyCorrected,
+    original_ai_classification: (r.originalAiClassification ?? null) as any,
+    correction_reason: r.correctionReason || null,
+    corrected_at: r.correctedAt || null,
+    corrected_by_email: r.correctedByEmail || null,
+    thread_snapshot: (r.threadSnapshot ?? null) as any,
   }));
-  for (let i = 0; i < rows.length; i += 500) {
+
+  for (let i = 0; i < rows.length; i += 250) {
     const { error: clsErr } = await supabase
       .from("blast_reply_classifications")
-      .insert(rows.slice(i, i + 500));
+      .insert(rows.slice(i, i + 250));
     if (clsErr) throw new Error(`Failed to save classifications: ${clsErr.message}`);
   }
   return analysisId;
@@ -387,13 +539,13 @@ export async function persistBlastAnalysis(
 export async function writeAuditLog(
   supabase: SupabaseClient<Database>,
   event: {
-    userId?: string | null;
-    clientId?: string | null;
+    userId?: string | null | undefined;
+    clientId?: string | null | undefined;
     action: string;
-    targetType?: string;
-    targetId?: string;
-    status?: string;
-    message?: string;
+    targetType?: string | undefined;
+    targetId?: string | undefined;
+    status?: string | undefined;
+    message?: string | undefined;
   },
 ): Promise<void> {
   try {

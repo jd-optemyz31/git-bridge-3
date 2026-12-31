@@ -4,6 +4,7 @@
 import {
   contactCursorFromPayload,
   contactId,
+  extractAppointments,
   extractContacts,
   extractMessages,
   filterSearchedContacts,
@@ -12,7 +13,9 @@ import {
   parseJsonMaybe,
   sanitizeApiDetail,
   timestampOf,
+  valueText,
 } from "./blast-helpers.server";
+import type { VerifiedAppointment } from "./blast-attribution-types";
 
 const HIGHLEVEL_BASE_URL = "https://services.leadconnectorhq.com";
 const DEFAULT_HL_VERSION = "2021-07-28";
@@ -28,11 +31,14 @@ const HIGHLEVEL_READ_ALLOWLIST = new Set([
   "GET /workflows/",
   "POST /workflows/search",
 ]);
-// Read-only endpoints with an ID in the path.
+// Read-only endpoints with an ID in the path. Never allow any write verb.
 const HIGHLEVEL_READ_PATTERNS = [
   /^GET \/workflows\/[A-Za-z0-9_-]+\/logs$/,
   /^GET \/conversations\/[A-Za-z0-9_-]+\/messages$/,
+  /^GET \/conversations\/messages\/[A-Za-z0-9_-]+$/,
+  /^GET \/conversations\/messages\/[A-Za-z0-9_-]+\/locations\/[A-Za-z0-9_-]+\/transcription$/,
   /^GET \/contacts\/[A-Za-z0-9_-]+$/,
+  /^GET \/contacts\/[A-Za-z0-9_-]+\/appointments$/,
 ];
 
 export type HlClient = {
@@ -436,4 +442,82 @@ export async function highLevelExportMessages(
     }
   }
   return messages.filter((m) => isWithinDateRange(m, opts.dateStart, opts.dateEnd));
+}
+
+/**
+ * Strictly read-only lookup of existing verified appointments for a contact.
+ * Returns `scopeAvailable: false` gracefully if the token lacks calendar read access.
+ */
+export async function fetchContactAppointmentsReadOnly(
+  client: HlClient,
+  token: string,
+  contactIdValue: string,
+): Promise<{ appointments: VerifiedAppointment[]; scopeAvailable: boolean }> {
+  if (!contactIdValue) return { appointments: [], scopeAvailable: false };
+  try {
+    const payload = await highLevelRequest(client, {
+      method: "GET",
+      endpointPath: `/contacts/${encodeURIComponent(contactIdValue)}/appointments`,
+      token,
+    });
+    const raw = extractAppointments(payload);
+    const appointments: VerifiedAppointment[] = raw
+      .map((a: any) => ({
+        id: valueText(a, ["id", "appointmentId", "_id"]),
+        title: valueText(a, ["title", "calendarName", "name", "notes"]),
+        startTime: valueText(a, ["startTime", "start_time", "appointmentTime", "date"]),
+        status: valueText(a, ["appointmentStatus", "status"]),
+        createdAt: valueText(a, ["dateAdded", "createdAt", "created_at"]) || undefined,
+      }))
+      .filter((a) => Boolean(a.id || a.startTime));
+    return { appointments, scopeAvailable: true };
+  } catch (e: any) {
+    if (Number(e?.status) === 429) throw e;
+    return { appointments: [], scopeAvailable: false };
+  }
+}
+
+/**
+ * Strictly read-only lookup of an existing call transcription when available.
+ * Never initiates calls, never creates transcriptions, and never modifies records.
+ */
+export async function fetchCallTranscriptReadOnly(
+  client: HlClient,
+  token: string,
+  messageIdValue: string,
+): Promise<{ transcript: string; scopeAvailable: boolean }> {
+  if (!messageIdValue || !client.locationId) return { transcript: "", scopeAvailable: false };
+  try {
+    const payload = await highLevelRequest(client, {
+      method: "GET",
+      endpointPath: `/conversations/messages/${encodeURIComponent(messageIdValue)}/locations/${encodeURIComponent(client.locationId)}/transcription`,
+      token,
+    });
+    if (typeof payload === "string") {
+      return { transcript: payload.trim(), scopeAvailable: true };
+    }
+    const items = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.transcriptions)
+        ? payload.transcriptions
+        : Array.isArray(payload?.transcript)
+          ? payload.transcript
+          : null;
+    if (items) {
+      const joined = items
+        .map((seg: any) => {
+          const speaker = valueText(seg, ["speaker", "channel", "role"]);
+          const line = valueText(seg, ["transcript", "text", "sentence", "content"]);
+          return line ? (speaker ? `${speaker}: ${line}` : line) : "";
+        })
+        .filter(Boolean)
+        .join(" ");
+      return { transcript: joined.trim(), scopeAvailable: true };
+    }
+    const direct = valueText(payload || {}, ["transcript", "transcription", "text"]);
+    return { transcript: direct.trim(), scopeAvailable: true };
+  } catch (e: any) {
+    if (Number(e?.status) === 429) throw e;
+    return { transcript: "", scopeAvailable: false };
+  }
 }

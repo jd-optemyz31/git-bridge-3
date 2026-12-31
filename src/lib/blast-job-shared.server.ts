@@ -40,6 +40,11 @@ export type BlastJobState = {
     automatedSourceMatches: number;
     fetchErrors: number;
     missingTag?: number;
+    incompleteHistoryCount?: number;
+    appointmentsChecked?: number;
+    appointmentScopeUnavailable?: boolean;
+    callTranscriptsChecked?: number;
+    callTranscriptScopeUnavailable?: boolean;
   };
 };
 
@@ -60,6 +65,7 @@ export type BlastJobInput = {
   workflowName: string;
   messagePhrase: string;
   replyTag?: string;
+  reanalyzedFromId?: string | null;
 };
 
 export type JobLog = (level: BlastLogEntry["level"], message: string) => void;
@@ -69,7 +75,9 @@ export const ENROLL_PAGES_PER_STEP = 8;
 export const TAG_PAGES_PER_STEP = 6;
 export const MAX_TAG_PAGES = 100;
 export const CONTACTS_PER_STEP = 6;
-export const MAX_MESSAGE_PAGES = 5;
+export const MAX_MESSAGE_PAGES = 12;
+export const PRE_BLAST_LOOKBACK_DAYS = 90;
+export const PRE_BLAST_EXTENDED_DAYS = 180;
 const MAX_LOGS = 400;
 /** Each step stops starting new CRM calls after this long, so requests stay short. */
 export const STEP_BUDGET_MS = 20_000;

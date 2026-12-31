@@ -87,72 +87,123 @@ export type Database = {
       blast_analyses: {
         Row: {
           analysis_method: string | null
+          attribution_uncertain_count: number
+          blast_influenced_count: number
           broadcast_size: number
+          cancelled_bookings_count: number
+          classification_version: string
           client_id: string
+          complimentary_aftercare_count: number
+          confirmed_bookings_count: number
           created_at: string
           created_by_user_id: string | null
           date_end: string
           date_start: string
+          direct_attributed_count: number
+          existing_job_continuation_count: number
           id: string
+          manual_review_count: number
           message_phrase: string
           needs_review_count: number
           negative_count: number
           neutral_count: number
+          new_paid_bookings_count: number
           opt_out_count: number
+          organic_unrelated_count: number
           positive_count: number
+          pre_existing_count: number
+          reanalyzed_from_id: string | null
+          recipient_denominator_type: string
           reply_tag: string
           scheduled_count: number
+          scheduling_pending_count: number
           summary: string | null
           tagged_contact_count: number
           total_replied_contacts: number
           updated_at: string
+          warnings: NonNullable<Json>
+          warranty_corrective_count: number
           workflow_name_or_id: string | null
         }
         ComputedFields: never
         Insert: {
           analysis_method?: string | null
+          attribution_uncertain_count?: number
+          blast_influenced_count?: number
           broadcast_size?: number
+          cancelled_bookings_count?: number
+          classification_version?: string
           client_id: string
+          complimentary_aftercare_count?: number
+          confirmed_bookings_count?: number
           created_at?: string
           created_by_user_id?: string | null
           date_end: string
           date_start: string
+          direct_attributed_count?: number
+          existing_job_continuation_count?: number
           id?: string
+          manual_review_count?: number
           message_phrase: string
           needs_review_count?: number
           negative_count?: number
           neutral_count?: number
+          new_paid_bookings_count?: number
           opt_out_count?: number
+          organic_unrelated_count?: number
           positive_count?: number
+          pre_existing_count?: number
+          reanalyzed_from_id?: string | null
+          recipient_denominator_type?: string
           reply_tag?: string
           scheduled_count?: number
+          scheduling_pending_count?: number
           summary?: string | null
           tagged_contact_count?: number
           total_replied_contacts?: number
           updated_at?: string
+          warnings?: NonNullable<Json>
+          warranty_corrective_count?: number
           workflow_name_or_id?: string | null
         }
         Update: {
           analysis_method?: string | null
+          attribution_uncertain_count?: number
+          blast_influenced_count?: number
           broadcast_size?: number
+          cancelled_bookings_count?: number
+          classification_version?: string
           client_id?: string
+          complimentary_aftercare_count?: number
+          confirmed_bookings_count?: number
           created_at?: string
           created_by_user_id?: string | null
           date_end?: string
           date_start?: string
+          direct_attributed_count?: number
+          existing_job_continuation_count?: number
           id?: string
+          manual_review_count?: number
           message_phrase?: string
           needs_review_count?: number
           negative_count?: number
           neutral_count?: number
+          new_paid_bookings_count?: number
           opt_out_count?: number
+          organic_unrelated_count?: number
           positive_count?: number
+          pre_existing_count?: number
+          reanalyzed_from_id?: string | null
+          recipient_denominator_type?: string
           reply_tag?: string
           scheduled_count?: number
+          scheduling_pending_count?: number
           summary?: string | null
           tagged_contact_count?: number
           total_replied_contacts?: number
           updated_at?: string
+          warnings?: NonNullable<Json>
+          warranty_corrective_count?: number
           workflow_name_or_id?: string | null
         }
         Relationships: [
@@ -161,6 +212,13 @@ export type Database = {
             columns: ["client_id"]
             isOneToOne: false
             referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "blast_analyses_reanalyzed_from_id_fkey"
+            columns: ["reanalyzed_from_id"]
+            isOneToOne: false
+            referencedRelation: "blast_analyses"
             referencedColumns: ["id"]
           },
         ]
@@ -256,6 +314,7 @@ export type Database = {
           phase: string | null
           phase_label: string | null
           progress: Json | null
+          reanalyze_of_analysis_id: string | null
           reply_tag: string | null
           result: Json | null
           state: Json | null
@@ -281,6 +340,7 @@ export type Database = {
           phase?: string | null
           phase_label?: string | null
           progress?: Json | null
+          reanalyze_of_analysis_id?: string | null
           reply_tag?: string | null
           result?: Json | null
           state?: Json | null
@@ -305,6 +365,7 @@ export type Database = {
           phase?: string | null
           phase_label?: string | null
           progress?: Json | null
+          reanalyze_of_analysis_id?: string | null
           reply_tag?: string | null
           result?: Json | null
           state?: Json | null
@@ -329,57 +390,193 @@ export type Database = {
             referencedRelation: "clients"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "blast_jobs_reanalyze_of_analysis_id_fkey"
+            columns: ["reanalyze_of_analysis_id"]
+            isOneToOne: false
+            referencedRelation: "blast_analyses"
+            referencedColumns: ["id"]
+          },
         ]
       }
       blast_reply_classifications: {
         Row: {
           analysis_method: string | null
+          analysis_status: string | null
+          analyzed: boolean
+          appointment_date: string | null
+          attribution_confidence: number | null
+          attribution_evidence: string | null
           blast_analysis_id: string
+          blast_assisted_booking: boolean
+          blast_attribution: string
+          blast_context_matched: boolean
+          blast_generated_booking: boolean
+          blast_sent_date: string | null
+          booking_confidence: number | null
+          booking_evidence: string | null
           classification: string
           confidence: number | null
           contact_id: string | null
           contact_name: string | null
           conversation_id: string | null
+          corrected_at: string | null
+          corrected_by_email: string | null
+          corrected_by_user_id: string | null
+          correction_reason: string | null
           created_at: string
+          dnd_channel: string | null
+          do_not_disturb: boolean
+          evidence_excerpts: NonNullable<Json>
           evidence_message_ids: string | null
+          exclusion_reason: string | null
+          first_response_date: string | null
+          history_incomplete: boolean
+          history_warning: string | null
           id: string
+          individual_bookings: NonNullable<Json>
+          job_value: number | null
+          job_value_status: string | null
           last_reply_date: string | null
+          manual_review_flag: boolean
+          manual_review_reason: string | null
+          manually_corrected: boolean
+          original_ai_classification: Json | null
+          post_blast_summary: string | null
+          pre_blast_context: string | null
+          promotion_applied_to_existing_booking: boolean
+          relevance_reason: string | null
+          reply_confidence: number | null
+          reply_subcategory: string | null
           review_status: string
           scheduled_service: boolean
+          scheduling_status: string
+          service_relevance: string | null
+          service_requested: string | null
+          service_type: string | null
           summary: string | null
+          thread_message_count: number
+          thread_snapshot: Json | null
+          time_to_first_response_minutes: number | null
         }
         ComputedFields: never
         Insert: {
           analysis_method?: string | null
+          analysis_status?: string | null
+          analyzed?: boolean
+          appointment_date?: string | null
+          attribution_confidence?: number | null
+          attribution_evidence?: string | null
           blast_analysis_id: string
+          blast_assisted_booking?: boolean
+          blast_attribution?: string
+          blast_context_matched?: boolean
+          blast_generated_booking?: boolean
+          blast_sent_date?: string | null
+          booking_confidence?: number | null
+          booking_evidence?: string | null
           classification: string
           confidence?: number | null
           contact_id?: string | null
           contact_name?: string | null
           conversation_id?: string | null
+          corrected_at?: string | null
+          corrected_by_email?: string | null
+          corrected_by_user_id?: string | null
+          correction_reason?: string | null
           created_at?: string
+          dnd_channel?: string | null
+          do_not_disturb?: boolean
+          evidence_excerpts?: NonNullable<Json>
           evidence_message_ids?: string | null
+          exclusion_reason?: string | null
+          first_response_date?: string | null
+          history_incomplete?: boolean
+          history_warning?: string | null
           id?: string
+          individual_bookings?: NonNullable<Json>
+          job_value?: number | null
+          job_value_status?: string | null
           last_reply_date?: string | null
+          manual_review_flag?: boolean
+          manual_review_reason?: string | null
+          manually_corrected?: boolean
+          original_ai_classification?: Json | null
+          post_blast_summary?: string | null
+          pre_blast_context?: string | null
+          promotion_applied_to_existing_booking?: boolean
+          relevance_reason?: string | null
+          reply_confidence?: number | null
+          reply_subcategory?: string | null
           review_status?: string
           scheduled_service?: boolean
+          scheduling_status?: string
+          service_relevance?: string | null
+          service_requested?: string | null
+          service_type?: string | null
           summary?: string | null
+          thread_message_count?: number
+          thread_snapshot?: Json | null
+          time_to_first_response_minutes?: number | null
         }
         Update: {
           analysis_method?: string | null
+          analysis_status?: string | null
+          analyzed?: boolean
+          appointment_date?: string | null
+          attribution_confidence?: number | null
+          attribution_evidence?: string | null
           blast_analysis_id?: string
+          blast_assisted_booking?: boolean
+          blast_attribution?: string
+          blast_context_matched?: boolean
+          blast_generated_booking?: boolean
+          blast_sent_date?: string | null
+          booking_confidence?: number | null
+          booking_evidence?: string | null
           classification?: string
           confidence?: number | null
           contact_id?: string | null
           contact_name?: string | null
           conversation_id?: string | null
+          corrected_at?: string | null
+          corrected_by_email?: string | null
+          corrected_by_user_id?: string | null
+          correction_reason?: string | null
           created_at?: string
+          dnd_channel?: string | null
+          do_not_disturb?: boolean
+          evidence_excerpts?: NonNullable<Json>
           evidence_message_ids?: string | null
+          exclusion_reason?: string | null
+          first_response_date?: string | null
+          history_incomplete?: boolean
+          history_warning?: string | null
           id?: string
+          individual_bookings?: NonNullable<Json>
+          job_value?: number | null
+          job_value_status?: string | null
           last_reply_date?: string | null
+          manual_review_flag?: boolean
+          manual_review_reason?: string | null
+          manually_corrected?: boolean
+          original_ai_classification?: Json | null
+          post_blast_summary?: string | null
+          pre_blast_context?: string | null
+          promotion_applied_to_existing_booking?: boolean
+          relevance_reason?: string | null
+          reply_confidence?: number | null
+          reply_subcategory?: string | null
           review_status?: string
           scheduled_service?: boolean
+          scheduling_status?: string
+          service_relevance?: string | null
+          service_requested?: string | null
+          service_type?: string | null
           summary?: string | null
+          thread_message_count?: number
+          thread_snapshot?: Json | null
+          time_to_first_response_minutes?: number | null
         }
         Relationships: [
           {
