@@ -1,5 +1,6 @@
-// Blast Analyzer — scheduled-service detection (read-only, rule-based).
-// Reads the conversation after the blast for booking / appointment confirmations.
+// Blast Analyzer — scheduled-service detection.
+// The AI decides whether a service was actually booked after the blast. The
+// keyword rule below is only a fallback when the AI didn't answer.
 
 const scheduledPattern =
   /\b(you(?:'re| are) (?:all )?(?:booked|scheduled|set|confirmed)|(?:booked|scheduled|confirmed) (?:for|you)|appointment (?:is )?(?:confirmed|set|booked|scheduled)|(?:confirm(?:ing|ed)?|see you)|drop(?:ping)? (?:it|the car|off)|bring(?:ing)? (?:it|the car) (?:in|by)|i(?:'ll| will) (?:be there|bring|drop)|(?:book(?:ed)?|schedule[d]?) (?:me|it|us|an? appointment)|works for me|that works)\b/i;
@@ -17,4 +18,15 @@ export function detectScheduledService(
     const t = String(m.text || "");
     return strongScheduledPattern.test(t) || (scheduledPattern.test(t) && dayTimePattern.test(t));
   });
+}
+
+/** Final scheduled flag: only Positive replies count; the AI's answer wins over keywords. */
+export function resolveScheduledService(
+  aiScheduled: boolean | null | undefined,
+  thread: { direction: string; text: string }[],
+  classification: string,
+): boolean {
+  if (classification !== "Positive") return false;
+  if (typeof aiScheduled === "boolean") return aiScheduled;
+  return detectScheduledService(thread, classification);
 }

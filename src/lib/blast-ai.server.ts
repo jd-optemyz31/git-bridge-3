@@ -189,13 +189,16 @@ function blastReplySystemPrompt(): string {
     "Needs review is exceptional. Use it only when there is no usable inbound customer text, the only evidence is a call record without text intent, or the conversation is genuinely irreconcilable after reading all messages.",
     "Do not use Needs review merely because a message is short, cautious, informal, or requires ordinary contextual judgment.",
     "The summary, evidence, and relevanceReason must describe the customer's overall post-blast intent without copying sensitive contact data. Evidence must cite inbound customer language, not outbound blast copy.",
+    "Set scheduledService to true only when the post-blast conversation shows a service was actually booked after the blast: the customer accepted or confirmed a specific appointment, date/time or drop-off (for example the shop offers a slot and the customer agrees, or the shop confirms the booking and the customer acknowledges it), or the vehicle was actually brought in or picked up.",
+    "Set scheduledService to false when the customer only asks about availability, prices, quotes or options, proposes times that were never agreed, says they will check their schedule or book later, or when a slot was offered but the customer never accepted it. Also set it to false when the only appointment discussed was already booked before the blast and was not newly booked or rebooked after it.",
+    "Explain the scheduling decision in one short sentence in scheduledReason.",
   ].join(" ");
 }
 
 function blastReplyRelaxedSystemPrompt(): string {
   return [
     blastReplySystemPrompt(),
-    "Return a single JSON object with exactly these keys: classification, serviceRelevance, relevanceReason, summary, evidence, confidence, reviewStatus.",
+    "Return a single JSON object with exactly these keys: classification, serviceRelevance, relevanceReason, summary, evidence, confidence, reviewStatus, scheduledService, scheduledReason.",
     "Do not wrap the JSON in markdown.",
   ].join(" ");
 }
@@ -238,6 +241,8 @@ function blastReplyJsonSchema() {
       "evidence",
       "confidence",
       "reviewStatus",
+      "scheduledService",
+      "scheduledReason",
     ],
     properties: {
       classification: {
@@ -253,6 +258,8 @@ function blastReplyJsonSchema() {
       evidence: { type: "string" },
       confidence: { type: "number" },
       reviewStatus: { type: "string", enum: ["Auto-classified", "Review needed"] },
+      scheduledService: { type: "boolean" },
+      scheduledReason: { type: "string" },
     },
   };
 }
@@ -501,6 +508,8 @@ export async function classifyBlastReplyWithAi({
   reviewStatus: string;
   analysisMethod: string;
   analysisNote: string;
+  /** AI's booked-appointment decision; undefined/null when the AI didn't answer. */
+  scheduledService?: boolean | null;
 }> {
   if (dndStatus.isDnd) {
     return {
@@ -568,6 +577,12 @@ export async function classifyBlastReplyWithAi({
           ? `Adjusted from ${classification} because the customer discussed only a different service from the promoted offer.`
           : `Adjusted from ${classification} using the complete-conversation classification policy.`
         : "",
+      scheduledService:
+        typeof parsed?.scheduledService === "boolean"
+          ? parsed.scheduledService
+          : typeof parsed?.scheduledService === "string"
+            ? parsed.scheduledService.trim().toLowerCase() === "true"
+            : null,
     };
   } catch (error) {
     return {

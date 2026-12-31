@@ -21,7 +21,7 @@ import {
   messageDirectionLabel,
 } from "./blast-rules.server";
 import { classifyBlastReplyWithAi, type BlastAiConfig } from "./blast-ai.server";
-import { detectScheduledService } from "./blast-schedule.server";
+import { resolveScheduledService } from "./blast-schedule.server";
 import { mapWithConcurrency } from "./blast-progress.server";
 import type { BlastAnalysis, BlastReply } from "./blast-core.server";
 import {
@@ -270,7 +270,11 @@ async function analyzeContact(
     analyzed: true,
     serviceRelevance: analysis.serviceRelevance,
     relevanceReason: analysis.relevanceReason,
-    scheduledService: detectScheduledService(anchor.thread, analysis.classification),
+    scheduledService: resolveScheduledService(
+      analysis.scheduledService,
+      anchor.thread,
+      analysis.classification,
+    ),
   };
 }
 
